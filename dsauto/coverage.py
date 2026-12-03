@@ -5,6 +5,39 @@ import math
 from collections import Counter
 from pathlib import Path
 
+def timed_row(row):
+    """A CSV/DS phone sequence describes timed labels only with real durations."""
+    phones=str(row.get("ph_seq","")).split()
+    try:
+        durations=[float(x) for x in str(row.get("ph_dur","")).split()]
+    except ValueError:
+        return False
+    return bool(phones) and len(phones)==len(durations) and all(math.isfinite(d) and d>0 for d in durations)
+
+def interval_phones(path):
+    p=Path(path)
+    result=Counter()
+    if p.suffix.lower()==".json":
+        try:
+            tiers=json.loads(p.read_text(encoding="utf-8-sig")).get("tiers",{})
+            for iv in tiers.get("phones",[]):
+                if float(iv["end"])>float(iv["start"])>=0 and str(iv["text"]).strip():
+                    result[str(iv["text"])]+=1
+        except (OSError,ValueError,TypeError,KeyError,AttributeError):
+            return Counter()
+    elif p.suffix.lower()==".txt":
+        for line in p.read_text(encoding="utf-8-sig").splitlines():
+            parts=line.split("\t",2)
+            if len(parts)!=3:
+                continue
+            try:
+                start,end=float(parts[0]),float(parts[1])
+            except ValueError:
+                continue
+            if math.isfinite(start) and math.isfinite(end) and end>start>=0 and parts[2].strip():
+                result[parts[2].strip()]+=1
+    return result
+
 def phones_for(path):
     p=Path(path)
     # HTK lab (100 ns timestamps) or native DiffSinger transcriptions.csv.
@@ -27,11 +60,16 @@ def phones_for(path):
         if table.is_file():
             with table.open(encoding="utf-8-sig",newline="") as f:
                 for row in csv.DictReader(f):
-                    if row.get("name")==p.stem and row.get("ph_seq"):
+                    if row.get("name")==p.stem and timed_row(row):
                         return Counter(row["ph_seq"].split())
+    for candidate in (p.with_suffix(".json"),p.with_suffix(".txt"),p.parent/"labels"/(p.stem+".json"),p.parent.parent/"labels"/(p.stem+".json")):
+        if candidate.is_file():
+            observed=interval_phones(candidate)
+            if observed:
+                return observed
     result=Counter()
     for row in score_rows(p):
-        if row.get("ph_seq"):
+        if timed_row(row):
             result.update(row["ph_seq"].split())
     return result
 
