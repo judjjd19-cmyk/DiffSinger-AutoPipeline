@@ -48,7 +48,7 @@ Variance label reports contain measured phonemes/second, active articulation rat
 
 ## Optional DiffSinger labels
 
-The default raw datasets include timed phonemes and F0. Variance also includes phoneme groups, notes, note durations and slurs. Specify optional fields separately for each role, in chat or configuration:
+The default raw datasets include timed phonemes and F0. Variance also includes phoneme groups, notes and note durations; supplied slurs are retained but are not mandatory input fields in the pinned DiffSinger binarizer. Specify optional fields separately for each role, in chat or configuration:
 
 ```json
 {
@@ -67,9 +67,9 @@ For continuous labels, install the additional dependency set in the existing env
 pip install -e ".[labels]"
 ```
 
-The code checks out the pinned official DiffSinger source (no training weights), imports its feature functions, and writes the actual curves and timestep fields into the final DS files. WORLD is the official alternative to the VR harmonic/noise separator; this preparation path deliberately uses WORLD to avoid a separate separator checkpoint. The feature grid is 44100 Hz / hop 512 / window 2048, with the upstream smoothing setting of 0.06 s. The source waveform is not overwritten. The variance binarizer can consume supplied curves with its prefer_ds option; the acoustic binarizer normally recomputes them from waveform. All four continuous curves can be stored as data, but the downstream energy/breathiness/voicing predictors are coupled and should not all be enabled simultaneously.
+The code checks out the pinned official DiffSinger source (no training weights), imports its original feature submodules in a dedicated worker without the unrelated training package initializer, and writes actual curves and timestep fields into the final DS files. The labels extra does not require Lightning. Newly extracted curves are saved individually and can be shared by Acoustic and Variance datasets with exactly matching waveform, F0 and duration inputs. WORLD is the official alternative to the VR harmonic/noise separator; this preparation path deliberately uses WORLD to avoid a separate separator checkpoint. The feature grid is 44100 Hz / hop 512 / window 2048, with the upstream smoothing setting of 0.06 s. The source waveform is not overwritten. The variance binarizer can consume supplied curves with its prefer_ds option; the acoustic binarizer normally recomputes them from waveform. All four continuous curves can be stored as data, but the downstream energy/breathiness/voicing predictors are coupled and should not all be enabled simultaneously.
 
-The optional variance note_glide field preserves explicit source markings (none/up/down) only when note sequences and durations match unambiguously; missing score markings are reported rather than invented. It is written to both DS and the CSV read by the native variance binarizer. Key shift and speed are downstream augmentation controls, not extra raw labels. The reviewed plan includes required/optional fields, and label-report.json records extraction results and missing labels. Completed native preparation jobs and already extracted curves are reused on resume. There is no model training.
+The optional variance note_glide field preserves explicit source markings (none/up/down) only when note sequences and durations match unambiguously; missing score markings are reported rather than invented. It is written to both DS and the CSV read by the native variance binarizer. Key shift and speed are downstream augmentation controls, not extra raw labels. The reviewed plan includes required/optional fields, and label-report.json records extraction results and missing labels. Completed native preparation jobs, completed dataset roles and already extracted curves are reused on resume. Native preparation findings are retained in the report even if a source group yields no usable recordings. Manual segment overrides use paths relative to the registered recording folder and are remapped to the staged recording name; cuts tied to invalidated timing labels are not reused. There is no model training.
 
 ## Optional audio super-resolution (Vocoder dataset only)
 Disabled by default. If needed, install the optional dependency into the existing Python environment:
@@ -89,6 +89,6 @@ dsauto select project.json
 dsauto gaps project.json
 dsauto rediscover project.json
 ```
-Acquisition requires recorded catalog permission and explicit acceptance. No automatic external data acquisition occurs in the integrated path.
+Acquisition requires recorded catalog permission and explicit acceptance. No automatic external data acquisition occurs in the integrated path. Manual-download catalog entries are reported with their supplied URL, and failed downloads can be retried explicitly without automatically resubmitting uncertain jobs.
 
 Sources: [MakeDiffSinger](https://github.com/openvpi/MakeDiffSinger), [DiffSinger](https://github.com/openvpi/DiffSinger), [mVocalToolkit](https://github.com/Megageorgio/mVocalToolkit), [SingMOS](https://github.com/South-Twilight/SingMOS), [SoulX-Singer-Eval](https://github.com/Soul-AILab/SoulX-Singer-Eval).
