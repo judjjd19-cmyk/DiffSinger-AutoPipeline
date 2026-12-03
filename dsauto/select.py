@@ -157,6 +157,7 @@ def stage(cfg,role,picked,records):
     root = root/key
     manifest = root/"manifest.json"
     groups = {}
+    manual=cfg.get("workflow",{}).get("preparation",{}).get("segment_overrides",{}) if role!="vocoder" else {}
     for r,sidecars,csvs in selected:
         p = Path(r["path"])
         label_source=Path(r.get("label_source") or r["path"])
@@ -167,6 +168,14 @@ def stage(cfg,role,picked,records):
         # Keep original audio format; upstream handles conversion.
         dest = folder/(new_name+p.suffix.lower())
         copy_checked(p,dest,r["id"])
+        if manual:
+            original=Path(r.get("original_path",r["path"]))
+            relative=original.relative_to(Path(r["source"])).as_posix()
+            cut=manual.get(relative,manual.get(dest.name))
+            if cut is not None:
+                if r.get("label_source",r["path"]) is None:
+                    raise ValueError("Manual cuts require unchanged timed labels: "+str(original))
+                entry.setdefault("segment_overrides",{})[dest.name]=cut
         by_suffix={}
         for side in sidecars:
             suffix=side.suffix.lower()
@@ -195,6 +204,8 @@ def stage(cfg,role,picked,records):
                 w = csv.DictWriter(f,fieldnames=fields)
                 w.writeheader();w.writerows(rows)
         source = {"folder":str(entry["folder"]),"speaker":entry["speaker"],"language":entry["language"],"extra_languages":entry["extra_languages"],"role":"main","license":entry["license"]}
+        if manual:
+            source["segment_overrides"]=entry.get("segment_overrides",{})
         if role == "vocoder":
             source = {"folder":source["folder"],"speaker":source["speaker"],"license":entry["license"]}
         sources.append(source)
