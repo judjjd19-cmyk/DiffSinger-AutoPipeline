@@ -1,6 +1,7 @@
 """Run upstream DiffSinger feature functions on completed native raw datasets."""
 import csv
 import math
+import statistics
 import sys
 from pathlib import Path
 
@@ -105,7 +106,7 @@ def process(payload):
             if role=="variance":
                 # Native DS may synthesize ph_num fallback, so require the actual
                 # CSV grouping and note fields rather than silently using fallback.
-                for field in ("ph_num","note_seq","note_dur","note_slur"):
+                for field in ("ph_num","note_seq","note_dur"):
                     if not str(task["csv"].get(field,"")).strip() and field not in missing:
                         missing.append(field)
             if missing:
@@ -161,7 +162,7 @@ def process(payload):
                 report["rhythm"].append({"file":task["name"],"phones":len(active),
                     "phones_per_second":len(active)/max(total,1e-9),
                     "articulation_phones_per_second":len(active)/max(sum(active),1e-9),
-                    "median_phone_ms":1000*sorted(active)[len(active)//2] if active else None,
+                    "median_phone_ms":1000*statistics.median(active) if active else None,
                     "breath_seconds":breath,"pause_seconds":pause,
                     "note_events":sum(n.lower() not in ("rest","r","sp","ap") for n in notes),
                     "note_seconds":voiced,
