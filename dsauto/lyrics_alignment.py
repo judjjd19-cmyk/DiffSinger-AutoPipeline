@@ -53,6 +53,24 @@ def align_source(cfg,client,source,root):
             aligned.append(item["name"])
         else:
             errors.append({"name":item["name"],"error":item.get("error","No TextGrid")})
+    # Native preparation gives CSV rows priority over TextGrid. Remove only the
+    # incomplete rows for newly aligned files from this derived folder. Keep the
+    # staged original CSV untouched (it may be a hardlink).
+    table=out/"transcriptions.csv"
+    if aligned and table.is_file():
+        from .coverage import timed_row
+        with table.open(encoding="utf-8-sig",newline="") as stream:
+            reader=csv.DictReader(stream)
+            columns=list(reader.fieldnames or [])
+            rows=list(reader)
+        kept=[row for row in rows if row.get("name") not in aligned or timed_row(row)]
+        if len(kept)!=len(rows):
+            tmp=table.with_suffix(".aligned.tmp")
+            with tmp.open("w",encoding="utf-8",newline="") as stream:
+                writer=csv.DictWriter(stream,fieldnames=columns)
+                writer.writeheader()
+                writer.writerows(kept)
+            tmp.replace(table)
     write(root/"report.json",{"aligned":aligned,"errors":errors,"model":response["result"]["model"],
                               "note":"Unsuccessful alignments fall back to native WFL-ASR; existing timed labels preserved."})
     return {**source,"folder":str(out)},None
