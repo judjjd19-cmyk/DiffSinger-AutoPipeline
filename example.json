@@ -37,5 +37,17 @@
     },
     "pipeline": {},
     "phonemizer_profiles": {}
+  },
+  "optimization": {
+    "spec": "/path/to/prepared-run-spec.json",
+    "trial_budget": 10,
+    "trial_steps": 2000,
+    "seed": 42,
+    "recovery_attempts": 2,
+    "export": true,
+    "poll_seconds": 30
+  },
+  "technique": {
+    "min_macro_f1": 0.65
   }
 }
