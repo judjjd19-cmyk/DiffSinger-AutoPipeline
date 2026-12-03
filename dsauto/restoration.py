@@ -112,8 +112,12 @@ def process(cfg,records):
         previous=unique.get(row["id"])
         if previous is None:
             unique[row["id"]]=row
-        elif (previous["speaker"],previous["language"])!=(row["speaker"],row["language"]):
+        elif (previous["speaker"],previous["language"],previous.get("extra_languages",[]))!=(row["speaker"],row["language"],row.get("extra_languages",[])):
             raise ValueError("Identical restored audio has conflicting speaker or language metadata")
         else:
             previous["roles"]=sorted(set(previous["roles"]) & set(row["roles"]))
+            previous["clean_vocal"]=previous["clean_vocal"] and row["clean_vocal"]
+            previous["original_sample_rate"]=min(previous.get("original_sample_rate",float("inf")),row.get("original_sample_rate",float("inf")))
+            if previous["original_sample_rate"]==float("inf"):
+                previous.pop("original_sample_rate")
     return list(unique.values()),errors
