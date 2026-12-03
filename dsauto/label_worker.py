@@ -58,7 +58,7 @@ def process(payload):
         sys.path.insert(0,payload["upstream"])
     report={"role":role,"required":BASE[role],"optional":fields,
             "source_revision":REVISION,"files":0,"complete":0,"missing":[],
-            "extracted":{},"reused":{},"rhythm":[],"unpitched_recordings":[],"pitched_recordings":0}
+            "extracted":{},"reused":{},"rhythm":[],"unpitched_recordings":[],"pitched_recordings":0,"pitched_seconds":0.0}
     csv_updates={}
     for task in payload["tasks"]:
         path=Path(task["ds"])
@@ -168,6 +168,8 @@ def process(payload):
                     "note_events_per_second":sum(n.lower() not in ("rest","r","sp","ap") for n in notes)/max(total,1e-9)})
             report["complete"]+=1
             report["pitched_recordings"]+=int(pitched)
+            if pitched:
+                report["pitched_seconds"]+=sum(numeric(row["ph_dur"]))
         except (OSError,ValueError,KeyError,TypeError) as exc:
             report["missing"].append({"file":task["name"],"reason":str(exc)})
     for table,updates in csv_updates.items():
