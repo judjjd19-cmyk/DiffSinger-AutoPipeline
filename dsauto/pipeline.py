@@ -237,9 +237,10 @@ def advance(cfg,start=False,refresh=False):
                "selection":selection,"source_signatures":signatures,"approval_id":item["id"],
                "snapshot":digest({"identity":identity,"signatures":signatures,"approval_id":item["id"]})}
         write(state_path,state)
+        prior=save(root,{"status":"started","snapshot":state["snapshot"]})
     elif not start:
         return read(root/"data_pipeline_report.json") if (root/"data_pipeline_report.json").exists() else {"status":"started"}
-    if prior.get("status")=="completed" and prior.get("snapshot")==state.get("snapshot") and Path(prior["output"]).is_dir():
+    if prior.get("status")=="completed" and prior.get("snapshot")==state.get("snapshot") and Path(prior["output"]).joinpath("manifest.json").is_file():
         return prior
     selection=state["selection"]
     original_ids={r["id"]:r["original_id"] for r in selection.get("restored_sources",[])}
