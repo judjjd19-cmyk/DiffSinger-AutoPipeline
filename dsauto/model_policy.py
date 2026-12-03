@@ -2,6 +2,7 @@
 from collections import Counter
 from pathlib import Path
 import math
+from .audio_sr import options as sr_options, eligible as sr_eligible
 
 POLICIES={
     "acoustic":{"coverage_weight":.45,"quality_weight":.25,"technique_weight":.15,"speaker_weight":.35,"pitch_weight":.10},
@@ -26,13 +27,18 @@ def groups_for(cfg,plan,role):
 def role_records(records,role,settings=None):
     settings=settings or {}
     rows=[]
+    sr=sr_options(settings) if role=="vocoder" else None
     for r in records:
-        q=r.get("quality",{})
+        q=dict(r.get("quality",{}))
         if role=="vocoder":
             # Original waveform data only; no architecture or sample rate imposed.
             rates=settings.get("vocoder_sample_rates",[])
-            if not q.get("sample_rate") or (rates and q["sample_rate"] not in rates) or r["seconds"]<=0:
+            restore=sr_eligible(q,sr) and (not rates or sr["target_rate"] in rates)
+            if not q.get("sample_rate") or (rates and q["sample_rate"] not in rates and not restore) or r["seconds"]<=0:
                 continue
+            if restore:
+                q["exclusion_reasons"]=[x for x in q.get("exclusion_reasons",[]) if x!="source_sample_rate_below_policy"]
+                q["audio_sr_candidate"]=True
         features=dict(r.get("coverage_features",{}))
         if role in ("acoustic","vocoder"):
             features={k:v for k,v in features.items() if ":phone_rate:" not in k and ":note_duration:" not in k}
@@ -48,7 +54,7 @@ def role_records(records,role,settings=None):
             rms=q.get("native_rms",r.get("rms",0))
             if isinstance(rms,(int,float)) and rms>0 and math.isfinite(rms):
                 features[r["language"]+":rms_db:"+str(math.floor(20*math.log10(rms)/6)*6)]=1.0
-        rows.append({**r,"coverage_features":features})
+        rows.append({**r,"quality":q,"coverage_features":features})
     return rows
 
 def extra_rank(r,role,settings):
