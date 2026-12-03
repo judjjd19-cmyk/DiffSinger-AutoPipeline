@@ -78,10 +78,12 @@ def process(payload):
             for field in canonical:
                 value=task["csv"].get(field)
                 if value and row.get(field)!=value:
-                    if field in ("ph_seq","ph_dur"):
+                    if field=="ph_dur":
                         for curve in CURVES:
                             row.pop(curve,None)
                             row.pop(curve+"_timestep",None)
+                    if field in ("note_seq","note_dur"):
+                        row.pop("note_glide",None)
                     row[field]=value
                     changed=True
             if changed:
