@@ -49,7 +49,6 @@ def clean_signal(src,out,action):
         subprocess.run([exe,"-nostdin","-y","-loglevel","error","-i",str(src),"-af","adeclip","-c:a","pcm_f32le",str(out)],check=True)
 
 def process(cfg,records):
-    import soundfile as sf
     opts=options(cfg)
     result=[];errors=[]
     client=None
@@ -64,6 +63,7 @@ def process(cfg,records):
         current=original
         history=[]
         try:
+            import soundfile as sf
             # A mixed recording is not a verified solo voice without vocal separation.
             if not rec["clean_vocal"] and "separate" not in actions:
                 result.append(rec);continue
@@ -96,11 +96,22 @@ def process(cfg,records):
                         "original_path":str(original),"original_sample_rate":initial.samplerate,
                         "clean_vocal":rec["clean_vocal"] or "separate" in actions,
                         "restoration_history":history,
-                        "label_source":str(original) if abs(info.duration-initial.duration)<=.02 else None}
+                        "lyrics_source":str(original),
+                        "label_source":str(original) if "separate" not in actions and abs(info.duration-initial.duration)<=.02 else None}
             result.append(derivative)
         except Exception as exc:
             errors.append({"id":rec["id"],"path":rec["path"],"stage":"restoration","error":str(exc)})
             # Preserve already usable clean originals; mixed failures remain ineligible.
             result.append(rec)
     write(work(cfg)/"restoration_report.json",{"errors":errors,"restored":[{"id":r["id"],"original_id":r["original_id"],"history":r["restoration_history"]} for r in result if "original_id" in r]})
-    return result,errors
+    # Avoid identical derivative files being allocated twice after restoration.
+    unique={}
+    for row in result:
+        previous=unique.get(row["id"])
+        if previous is None:
+            unique[row["id"]]=row
+        elif (previous["speaker"],previous["language"])!=(row["speaker"],row["language"]):
+            raise ValueError("Identical restored audio has conflicting speaker or language metadata")
+        else:
+            previous["roles"]=sorted(set(previous["roles"]) & set(row["roles"]))
+    return list(unique.values()),errors
