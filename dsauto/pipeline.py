@@ -28,6 +28,7 @@ def target_config(cfg):
     # No automatic voice conversion or indiscriminate mixing of different target voices.
     c["selection"]={**c.get("selection",{}),"target_speaker":target,
                     "require_clean_vocal":True,"pcm_only":True}
+    c["sources"]=[src for src in sources if src.get("speaker")==target]
     return c,target
 
 def source_signature(sources):
