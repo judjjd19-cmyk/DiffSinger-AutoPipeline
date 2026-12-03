@@ -10,7 +10,7 @@ if __package__ in (None,""):
 from dsauto.core import read,write
 from dsauto.labels import BASE,CURVES,numeric,valid_curve,note_glide_for,REVISION
 
-def extract(row,audio,fields):
+def extract(row,audio,fields,device=None):
     # Match pinned upstream default feature grid and WORLD decomposition.
     import librosa
     import numpy as np
@@ -31,7 +31,7 @@ def extract(row,audio,fields):
     f0,uv=interp_f0(values)
     f0=resample_align_curve(f0,source_dt,dt,length)
     uv=resample_align_curve(uv.astype(np.float32),source_dt,dt,length)>.5
-    device="cuda" if torch.cuda.is_available() else "cpu"
+    device=device or ("cuda" if torch.cuda.is_available() else "cpu")
     dec=None
     if any(x!="energy" for x in fields):
         dec=DecomposedWaveform(waveform,samplerate=sr,f0=f0*~uv,
@@ -99,7 +99,19 @@ def process(payload):
                 if f in CURVES and f not in todo:
                     report["reused"][f]=report["reused"].get(f,0)+1
             if todo:
-                row=extract(row,task["audio"],todo)
+                retry_cpu=False
+                try:
+                    row=extract(row,task["audio"],todo)
+                except RuntimeError as exc:
+                    if "out of memory" not in str(exc).lower():
+                        raise
+                    retry_cpu=True
+                if retry_cpu:
+                    import gc
+                    import torch
+                    gc.collect()
+                    if torch.cuda.is_available(): torch.cuda.empty_cache()
+                    row=extract(row,task["audio"],todo,device="cpu")
                 write(path,[row])
                 for f in todo:
                     report["extracted"][f]=report["extracted"].get(f,0)+1
