@@ -7,7 +7,7 @@ from .agent import SYSTEM, complete, extract_json, validate
 from .rag import retrieve
 
 FIELDS=("goal","languages","budget_hours")
-SETTINGS={"role_hours","roles","sample_rates","audio_sr","optional_labels"}
+SETTINGS={"role_hours","roles","sample_rates","audio_sr","optional_labels","restoration","refine_boundaries"}
 
 def fields(cfg):
     return {k:cfg[k] for k in FIELDS}
@@ -26,7 +26,9 @@ def model_settings(cfg):
             "roles":cfg.get("pipeline",{}).get("roles",["acoustic","variance","vocoder"]),
             "sample_rates":cfg.get("selection",{}).get("vocoder_sample_rates",[]),
             "audio_sr":cfg.get("selection",{}).get("audio_sr",{"enabled":False,"target_rate":44100}),
-            "optional_labels":cfg.get("workflow",{}).get("optional_labels",{})}
+            "optional_labels":cfg.get("workflow",{}).get("optional_labels",{}),
+            "restoration":cfg.get("restoration",{}),
+            "refine_boundaries":cfg.get("workflow",{}).get("refine_boundaries",False)}
 
 def apply_settings(cfg,changes):
     result=copy.deepcopy(cfg)
@@ -57,6 +59,14 @@ def apply_settings(cfg,changes):
             from .labels import requested
             result.setdefault("workflow",{})["optional_labels"]={**result.get("workflow",{}).get("optional_labels",{}),**value}
             requested(result,"acoustic");requested(result,"variance")
+        elif key=="restoration":
+            from .restoration import ACTIONS
+            if not isinstance(value,dict) or set(value)-set(ACTIONS) or any(type(v) is not bool for v in value.values()):
+                raise ValueError("Restoration options must be boolean")
+            result["restoration"]={**result.get("restoration",{}),**value}
+        elif key=="refine_boundaries":
+            if type(value) is not bool: raise ValueError("refine_boundaries must be boolean")
+            result.setdefault("workflow",{})["refine_boundaries"]=value
         else:
             raise ValueError("Unsupported dataset setting: "+key)
     return result
@@ -104,7 +114,7 @@ Answer in the user's language. Ask concise questions when necessary.
 Return one JSON object with reply (string) and proposal (null or object).
 Proposal fields: goal, languages (lowercase codes), budget_hours (actual corpus hours),
 plan (groups, search_queries, exclusions, rationale), and optional model_settings
-(role_hours for acoustic/variance/vocoder, roles array, sample_rates for original vocoder recordings, and audio_sr with enabled boolean and target_rate 44100 or 48000). Audio SR is opt-in, for mono 8/12/16/24 kHz selected vocoder data only; native recordings are preferred. Generated bandwidth is not original recorded information. Explain unsupported input rates. Never enable restoration unless the user requests it. Optional labels may be specified as optional_labels mapping acoustic/variance to arrays of energy, breathiness, voicing, tension, and note_glide (variance only, requires supplied score markings). Only enable requested DiffSinger fields; do not invent technique tags. Key shift and speed are augmentation controls, not source labels. Energy, breathiness and voicing are coupled: a downstream model may choose at most two, although source curves can all be recorded.
+(role_hours for acoustic/variance/vocoder, roles array, sample_rates for original vocoder recordings, and audio_sr with enabled boolean and target_rate 44100 or 48000). Audio SR is opt-in, for mono 8/12/16/24 kHz selected vocoder data only; native recordings are preferred. Generated bandwidth is not original recorded information. Explain unsupported input rates. Never enable restoration unless the user requests it. Optional restoration settings are separate, dereverb, denoise, declip (booleans); mixed sources can be separated, other repairs require source-level requested actions. Review analyzes cached restoration derivatives before dataset approval. Optional refine_boundaries uses safe native boundary correction, not invented phone identities. Rhythm analysis uses measured phone/note durations only. Optional labels may be specified as optional_labels mapping acoustic/variance to arrays of energy, breathiness, voicing, tension, and note_glide (variance only, requires supplied score markings). Only enable requested DiffSinger fields; do not invent technique tags. Key shift and speed are augmentation controls, not source labels. Energy, breathiness and voicing are coupled: a downstream model may choose at most two, although source curves can all be recorded.
 Do not propose a vocoder architecture, base checkpoint, training run, optimizer,
 step count, model export or assembly. Preserve native sample rates unless a
 source-rate filter is explicitly requested. Never invent labels, measurements,
@@ -170,6 +180,8 @@ def chat(base,message):
                 changes={**changes,"audio_sr":{**previous.get("audio_sr",{}),**changes["audio_sr"]}}
             if "optional_labels" in changes:
                 changes={**changes,"optional_labels":{**previous.get("optional_labels",{}),**changes["optional_labels"]}}
+            if "restoration" in changes:
+                changes={**changes,"restoration":{**previous.get("restoration",{}),**changes["restoration"]}}
             state["model_settings"]={**previous,**changes}
             state.pop("optimization",None)
             write(work(cfg)/"plan.json",plan)
@@ -198,6 +210,7 @@ def record_review(cfg,selection,readiness,roles):
                                "scope":"Optional AI bandwidth extension; original preserved, generated frequency content disclosed."}
     from .labels import label_plan
     data_plan["labels"]=label_plan(cfg,roles)
+    data_plan["restored_sources"]=selection.get("restored_sources",[])
     signatures={r:source_signature(selection["workflow_sources"][r]) for r in roles}
     item={"scope":"data-only-v1","config_key":digest(cfg),"plan_key":plan["key"],"plan":plan,
           "selection":selection,"readiness":readiness,"source_signatures":signatures,"data_plan":data_plan,"goal":fields(cfg)}
