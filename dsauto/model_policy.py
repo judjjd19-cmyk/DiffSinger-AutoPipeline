@@ -33,7 +33,9 @@ def role_records(records,role,settings=None):
         if role=="vocoder":
             # Original waveform data only; no architecture or sample rate imposed.
             rates=settings.get("vocoder_sample_rates",[])
-            restore=sr_eligible(q,sr) and (not rates or sr["target_rate"] in rates)
+            # Eligibility uses the actual input rate for UniverSR, not an invented
+            # original rate after other restoration. Native matching audio wins.
+            restore=sr_eligible(q,sr) and (not rates or sr["target_rate"] in rates) and (not rates or q["sample_rate"] not in rates or "source_sample_rate_below_policy" in q.get("exclusion_reasons",[]))
             if not q.get("sample_rate") or (rates and q["sample_rate"] not in rates and not restore) or r["seconds"]<=0:
                 continue
             if restore:
