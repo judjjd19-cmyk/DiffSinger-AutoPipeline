@@ -36,7 +36,8 @@ def scan(cfg):
                 continue
             seen[h] = {"id":h,"path":str(p),"source":str(folder),"speaker":src["speaker"],
                        "language":src["language"],"roles":sorted(set(roles)),
-                       "license_evidence":src["license_evidence"],"clean_vocal":src.get("clean_vocal") is True}
+                       "license_evidence":src["license_evidence"],"clean_vocal":src.get("clean_vocal") is True,
+                       "restoration":src.get("restoration",[])}
     return list(seen.values())
 
 class Analyzer:
