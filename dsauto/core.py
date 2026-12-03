@@ -38,6 +38,15 @@ def load_config(path):
     cfg["work_dir"] = str((path.parent / cfg["work_dir"]).resolve())
     for src in cfg.get("sources", []):
         src["folder"] = str((path.parent / src["folder"]).resolve())
+    def absolute(value):
+        return str((path.parent / Path(value).expanduser()).resolve())
+    for section,key in (("quality","lyrics_manifest"),("technique","manifest")):
+        if cfg.get(section,{}).get(key):
+            cfg[section][key]=absolute(cfg[section][key])
+    if cfg.get("rag",{}).get("documents"):
+        cfg["rag"]["documents"]=[absolute(p) for p in cfg["rag"]["documents"]]
+    if cfg.get("workflow",{}).get("dictionaries"):
+        cfg["workflow"]["dictionaries"]={k:absolute(v) for k,v in cfg["workflow"]["dictionaries"].items()}
     return cfg
 
 def work(cfg):
