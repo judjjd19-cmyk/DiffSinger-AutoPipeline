@@ -44,6 +44,8 @@ def job(client,path,endpoint,body):
         state=read(path)
         if state["request"]!=body or state["endpoint"]!=endpoint:
             raise ValueError("Job request differs from journal")
+        if state.get("terminal"):
+            return state["terminal"]
         if not state.get("id"):
             # A lost reply may have queued the operation. Do not blindly duplicate it.
             return {"status":"uncertain","reason":"Inspect upstream job history and record its ID in the journal"}
@@ -55,6 +57,10 @@ def job(client,path,endpoint,body):
         if not ident:
             raise RuntimeError("No upstream job ID; submission retained as uncertain")
         write(path,{"endpoint":endpoint,"request":body,"id":ident})
+    if result.get("status") in ("done","failed","cancelled"):
+        state=read(path)
+        state["terminal"]=result
+        write(path,state)
     return result
 
 def validate_spec(spec):
