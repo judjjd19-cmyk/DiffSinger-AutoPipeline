@@ -67,8 +67,14 @@ def complete(cfg, messages):
     inputs=tok(prompt,return_tensors="pt",add_special_tokens=False)
     max_context=int(settings.get("context_tokens",8192))
     max_new=int(settings.get("max_new_tokens",4096))
-    if not 1<=max_new<max_context or inputs["input_ids"].shape[1]+max_new>max_context:
-        raise ValueError("Planning prompt and output budget exceed configured context; increase context explicitly")
+    if not 1<=max_new<max_context:
+        raise ValueError("Invalid planning context or output budget")
+    # max_new_tokens is a ceiling, not a requirement. Keep the full actual
+    # conversation input and fit the generation to the remaining context.
+    remaining=max_context-inputs["input_ids"].shape[1]
+    if remaining<128:
+        raise ValueError("Planning input exhausts configured context; shorten retrieved context or increase context_tokens")
+    max_new=min(max_new,remaining)
     # Transformers can automatically fetch fused hub kernels after loading weights.
     # Opt out unless explicitly requested: their Triton/SM requirements are independent
     # of the supported NF4 and SDPA backends (notably on Turing/T4).
@@ -143,9 +149,11 @@ def validate(obj, cfg):
     for k in ("search_queries","exclusions"):
         if not isinstance(obj.get(k),list) or not all(isinstance(x,str) and x.strip() for x in obj[k]):
             raise ValueError("Invalid " + k)
-    total = sum(g["weight"] for g in groups)
+    # Scale before summation to avoid overflow for otherwise finite weights.
+    largest=max(g["weight"] for g in groups)
+    total=sum(g["weight"]/largest for g in groups)
     for g in groups:
-        g["target_seconds"] = round(float(cfg["budget_hours"])*3600*g["weight"]/total, 2)
+        g["target_seconds"]=round(float(cfg["budget_hours"])*3600*(g["weight"]/largest)/total,2)
     return obj
 
 def plan(cfg, refresh=False):
