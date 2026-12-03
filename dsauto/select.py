@@ -33,7 +33,7 @@ def allocate(records,groups,exclusions,role,settings):
                     +extra_rank(r,role,settings)
                     -float(settings.get("quality_review_penalty",.1))*len(q.get("review",[]))
                     -.05*max(0,r["seconds"]-(target-total))/max(1,target-total))
-        while remaining and total<target:
+        while remaining and (total<target or len(picked)<2):
             r=max(remaining,key=lambda r:(not r.get("quality",{}).get("audio_sr_candidate",False),score(r),r["id"]))
             remaining.remove(r)
             counts.update(r.get("coverage_features",{}))
@@ -133,7 +133,9 @@ def stage(cfg,role,picked,records):
     manifest = root/"manifest.json"
     if manifest.exists():
         existing = read(manifest)
-        if all(Path(s["folder"]).is_dir() and s.get("license") for s in existing):
+        expected={r["id"]+Path(r["path"]).suffix.lower() for r,_,_ in selected}
+        found={p.name for src in existing for p in Path(src["folder"]).iterdir() if p.is_file() and p.suffix.lower() in (".wav",".flac")} if all(Path(src["folder"]).is_dir() for src in existing) else set()
+        if expected==found and all(src.get("license") for src in existing):
             return existing
     groups = {}
     for r,sidecars,csvs in selected:
@@ -186,7 +188,7 @@ def select(cfg):
     records,technique_report=annotated_scores(cfg,plan,records)
     write(work(cfg)/"selection_evidence.json",{"records":records,"errors":errors})
     report = {"plan_key":plan["key"],"analysis_errors":errors,"technique":technique_report,"quality":quality_report["models"],"roles":{},"workflow_sources":{}}
-    for role in ("joint","acoustic","variance","vocoder"):
+    for role in ("acoustic","variance","vocoder"):
         settings=settings_for(cfg,role)
         role_rows=role_records(records,role,settings)
         picked,coverage = allocate(role_rows,groups_for(cfg,plan,role),plan["exclusions"],role,settings)
@@ -194,6 +196,7 @@ def select(cfg):
         eligible = [r for r in role_rows if required <= set(r["roles"]) and not r.get("quality",{}).get("exclusion_reasons") and (role != "vocoder" or r["clean_vocal"])]
         avail, ft = inventory(eligible,None if role=="vocoder" else settings.get("target_phones"))
         report["roles"][role] = {"selected":picked,"coverage":coverage,"measured_coverage":summary(role_rows,picked,ft,avail),"policy":{k:settings[k] for k in ("coverage_weight","quality_weight","technique_weight","speaker_weight","pitch_weight")}}
-        report["workflow_sources"][role] = stage(cfg,role,picked,records)
+        if role in cfg.get("pipeline",{}).get("roles",["acoustic","variance","vocoder"]):
+            report["workflow_sources"][role] = stage(cfg,role,picked,records)
     write(work(cfg)/"selection.json",report)
     return report
