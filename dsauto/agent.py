@@ -69,7 +69,11 @@ def complete(cfg, messages):
     max_new=int(settings.get("max_new_tokens",4096))
     if not 1<=max_new<max_context or inputs["input_ids"].shape[1]+max_new>max_context:
         raise ValueError("Planning prompt and output budget exceed configured context; increase context explicitly")
-    kwargs={"dtype":dtype,"revision":revision,"trust_remote_code":False}
+    # Transformers can automatically fetch fused hub kernels after loading weights.
+    # Opt out unless explicitly requested: their Triton/SM requirements are independent
+    # of the supported NF4 and SDPA backends (notably on Turing/T4).
+    kwargs={"dtype":dtype,"revision":revision,"trust_remote_code":False,
+            "use_kernels":bool(settings.get("use_kernels",False))}
     if quant=="nf4":
         kwargs["quantization_config"]=BitsAndBytesConfig(load_in_4bit=True,bnb_4bit_quant_type="nf4",
             bnb_4bit_compute_dtype=torch.float16,bnb_4bit_use_double_quant=True)
