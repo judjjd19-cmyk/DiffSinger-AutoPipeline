@@ -72,7 +72,7 @@ def assess(run,step):
     for ident,p in sorted(pairs.items()):
         if "gt" not in p or "diff" not in p:
             continue
-        metrics.append({"sample":ident,"reference_hash":file_hash(p["gt"]),**evaluate_pair(p["gt"],p["diff"])})
+        metrics.append({"sample":ident,"reference_path":p["gt"],"generated_path":p["diff"],"reference_hash":file_hash(p["gt"]),**evaluate_pair(p["gt"],p["diff"])})
     return metrics
 
 def choose(rows,kind):
