@@ -1,8 +1,10 @@
 import csv
+from collections import Counter
 import shutil
 from pathlib import Path
 from .core import digest, work, write, read, file_hash, current_plan
 from .audio import scan, analyze
+from .coverage import enrich, inventory, gain, summary
 
 def allocate(records,groups,exclusions,role,settings):
     required = {"acoustic","variance"} if role == "joint" else {role}
@@ -12,6 +14,8 @@ def allocate(records,groups,exclusions,role,settings):
             and r["near_clip_fraction"]<=float(settings.get("max_clip_fraction",0.03))]
     if role == "vocoder":
         pool = [r for r in pool if r["clean_vocal"] and Path(r["path"]).suffix.lower() in (".wav",".flac")]
+    available, feature_targets = inventory(pool,settings.get('target_phones'))
+    feature_counts = Counter()
     targets = {g["id"]:g["target_seconds"] for g in groups}
     totals = dict.fromkeys(targets,0.0)
     used = set()
@@ -38,6 +42,7 @@ def allocate(records,groups,exclusions,role,settings):
                     continue
                 # Whole recording selection may overshoot; prefer duration fitting the budget.
                 rank = score - float(settings.get("exclusion_penalty",0.25))*max(0,neg-score) - 0.05*max(0,r["seconds"]-remaining)/max(remaining,1)
+                rank += float(settings.get('coverage_weight',0.35))*gain(r,feature_counts,feature_targets)
                 candidates.append((rank,r["id"],r,score,margin))
             if candidates:
                 _,_,r,score,margin = max(candidates,key=lambda x:(x[0],x[1]))
@@ -47,6 +52,7 @@ def allocate(records,groups,exclusions,role,settings):
             break
         gid,r,score,margin = choice
         used.add(r["id"])
+        feature_counts.update(r.get('coverage_features',{}))
         totals[gid]+=r["seconds"]
         picked.append({"group":gid,"id":r["id"],"seconds":r["seconds"],"similarity":score,"exclusion_margin":margin})
     coverage = [{"group":g["id"],"language":g["language"],"description":g["audio_description"],
@@ -129,10 +135,14 @@ def stage(cfg,role,picked,records):
 def select(cfg):
     plan = current_plan(cfg)
     records,errors = analyze(cfg,plan,scan(cfg))
+    records = enrich(records)
     report = {"plan_key":plan["key"],"analysis_errors":errors,"roles":{},"workflow_sources":{}}
     for role in ("joint","acoustic","variance","vocoder"):
         picked,coverage = allocate(records,plan["groups"],plan["exclusions"],role,cfg.get("selection",{}))
-        report["roles"][role] = {"selected":picked,"coverage":coverage}
+        required = {"acoustic","variance"} if role == "joint" else {role}
+        eligible = [r for r in records if required <= set(r["roles"]) and (role != "vocoder" or r["clean_vocal"])]
+        avail, ft = inventory(eligible,cfg.get("selection",{}).get("target_phones"))
+        report["roles"][role] = {"selected":picked,"coverage":coverage,"measured_coverage":summary(records,picked,ft,avail)}
         report["workflow_sources"][role] = stage(cfg,role,picked,records)
     write(work(cfg)/"selection.json",report)
     return report
