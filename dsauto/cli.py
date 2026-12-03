@@ -48,7 +48,7 @@ def main():
         from .optimizer import optimize
         import time
         result = optimize(cfg,args.start)
-        active = {"training_trial","resuming_trial","evaluating_trial","training_final","resuming_final","retrying_final","exporting"}
+        active = {"training_trial","resuming_trial","evaluating_trial","training_final","resuming_final","retrying_final","evaluating_final","exporting"}
         while args.start and args.loop and result.get("status") in active:
             print(json.dumps({"status":result["status"],"identity":result["identity"]}),flush=True)
             time.sleep(max(5,min(120,int(cfg.get("optimization",{}).get("poll_seconds",30)))))
