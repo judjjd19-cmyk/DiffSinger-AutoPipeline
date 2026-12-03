@@ -43,15 +43,17 @@ def scan(cfg):
 class Analyzer:
     def __init__(self,cfg,descriptions):
         import torch
-        from transformers import ClapModel, ClapProcessor
         a = cfg.get("audio",{})
         self.torch = torch
         self.device = a.get("device","auto")
         if self.device == "auto":
             self.device = "cuda" if torch.cuda.is_available() else "cpu"
         name = a.get("model","laion/clap-htsat-unfused")
-        self.processor = ClapProcessor.from_pretrained(name)
-        self.model = ClapModel.from_pretrained(name,use_kernels=False).to(self.device).eval()
+        self.processor = self.model = None
+        if descriptions:
+            from transformers import ClapModel, ClapProcessor
+            self.processor = ClapProcessor.from_pretrained(name)
+            self.model = ClapModel.from_pretrained(name,use_kernels=False).to(self.device).eval()
         self.window = max(1,min(30,float(a.get("window_seconds",10))))
         self.limit = max(1,min(1000,int(a.get("max_windows",12))))
         self.descriptions = descriptions
@@ -71,7 +73,7 @@ class Analyzer:
         clips = [y[s:s+n] for s in starts]
         # CLAP cosine similarities, not technique-class probabilities.
         scores = []
-        for clip in clips:
+        for clip in (clips if self.model is not None else []):
             inp = self.processor(text=self.descriptions,audio=clip,sampling_rate=sr,return_tensors="pt",padding=True)
             inp = {k:v.to(self.device) for k,v in inp.items()}
             with self.torch.inference_mode():
@@ -100,16 +102,19 @@ class Analyzer:
                 "pitch_hz_p90":float(np.percentile(pitch,90)) if pitch else None,
                 "voiced_fraction":float(np.mean(voiced)) if voiced else None,
                 "pitch_error":pitch_error,
-                "scores":dict(zip(self.descriptions,np.mean(scores,axis=0).tolist())),
+                "scores":dict(zip(self.descriptions,np.mean(scores,axis=0).tolist())) if scores else {},
                 "window_scores":[{"start":float(s/sr),"end":float((s+n)/sr),
                                   "scores":dict(zip(self.descriptions,row))} for s,row in zip(starts,scores)]}
 
 def analyze(cfg,plan,records):
     descriptions = list(dict.fromkeys([g["audio_description"] for g in plan["groups"]]+plan["exclusions"]))
+    if set(cfg.get("pipeline",{}).get("roles",["acoustic","variance","vocoder"]))=={"vocoder"}:
+        descriptions=[]  # waveform selection has no semantic style requirement
     a = cfg.get("audio",{})
     cache_key = digest({"version":1,"audio":a,"descriptions":descriptions})
     root = work(cfg)/"analysis"/cache_key
     engine = None
+    init_error=None
     good, errors = [], []
     for rec in records:
         path = root/(rec["id"]+".json")
@@ -117,8 +122,14 @@ def analyze(cfg,plan,records):
             if path.exists():
                 metrics = read(path)
             else:
+                if init_error is not None:
+                    raise RuntimeError(init_error)
                 if engine is None:
-                    engine = Analyzer(cfg,descriptions)
+                    try:
+                        engine = Analyzer(cfg,descriptions)
+                    except Exception as exc:
+                        init_error=str(exc)
+                        raise
                 metrics = engine.analyze(rec)
                 if file_hash(rec["path"]) != rec["id"]:
                     raise ValueError("Source changed during analysis")
