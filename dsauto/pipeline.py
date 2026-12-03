@@ -283,6 +283,16 @@ def advance(cfg,start=False,refresh=False):
         result.update(status=status,**extra)
         return save(root,result)
     for role in roles:
+        # Every poll previously replayed the whole finished acoustic role,
+        # including DS synchronization, before checking the running variance job.
+        # Preserve the completed role summary from this exact approved snapshot.
+        previous_role=(prior.get("prepared",{}).get(role,{})
+                       if prior.get("snapshot")==state["snapshot"] else {})
+        if previous_role.get("role_complete"):
+            location=Path(previous_role["folder"]) if role=="vocoder" else Path(previous_role["config"])
+            if location.exists():
+                prepared[role]=previous_role
+                continue
         sources=selection["workflow_sources"][role]
         role_root=job_root/role
         role_root.mkdir(exist_ok=True)
@@ -302,7 +312,7 @@ def advance(cfg,start=False,refresh=False):
                     data=waveform_dataset(sources,out,settings_for(c,role),ids,original_ids)
             except (ValueError,RuntimeError,OSError,ImportError) as exc:
                 return done("blocked_audio_sr",role=role,reason=str(exc))
-            prepared[role]={"files":data["files"],"seconds":data["seconds"],"folder":str(out),"restored_files":data.get("restored_files",0)}
+            prepared[role]={"files":data["files"],"seconds":data["seconds"],"folder":str(out),"restored_files":data.get("restored_files",0),"role_complete":True}
             continue
         ready_sources=[]
         used_profiles={}
@@ -429,6 +439,7 @@ def advance(cfg,start=False,refresh=False):
             return done("needs_data_after_preparation",role=role,labels=labels,
                         reason="No voiced F0 usable by the native DiffSinger binarizer; raw recordings retained",
                         partial_output=str(job_root/"datasets"))
+        prepared[role]["role_complete"]=True
     # Deliver only finished dataset directories and relative metadata.
     output=job_root/"datasets"
     manifest={"format":"dsauto-data-v1","goal":c["goal"],"languages":c["languages"],"roles":{}}
