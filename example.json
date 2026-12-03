@@ -34,11 +34,13 @@
       "f0_method": "auto",
       "cache": "use"
     },
-    "phonemizer_profiles": {}
+    "phonemizer_profiles": {},
+    "optional_labels": {
+      "acoustic": [],
+      "variance": []
+    }
   },
-  "technique": {
-    "min_macro_f1": 0.65
-  },
+  "technique": {},
   "pipeline": {
     "roles": [
       "acoustic",
