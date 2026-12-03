@@ -7,12 +7,18 @@ from .audio import scan, analyze
 from .coverage import enrich, inventory, gain, summary
 from .model_policy import settings_for, groups_for, role_records, extra_rank
 
+def signal_rms(r):
+    return r.get("quality",{}).get("native_rms",r.get("rms",0))
+
+def signal_clipping(r):
+    return r.get("quality",{}).get("native_clip_fraction",r.get("near_clip_fraction",0))
+
 def allocate(records,groups,exclusions,role,settings):
     required = {"acoustic","variance"} if role == "joint" else {role}
     # Signal filters reject clear unusable recordings only. No invented MOS.
     pool = [r for r in records if required <= set(r["roles"]) and r["seconds"]>0
-            and r["rms"]>float(settings.get("min_rms",0.0001))
-            and r["near_clip_fraction"]<=float(settings.get("max_clip_fraction",0.03))
+            and signal_rms(r)>float(settings.get("min_rms",0.0001))
+            and signal_clipping(r)<=float(settings.get("max_clip_fraction",0.03))
             and (not settings.get("require_clean_vocal",False) or r.get("clean_vocal"))
             and (not settings.get("target_speaker") or r.get("speaker")==settings["target_speaker"])
             and (not settings.get("pcm_only",False) or Path(r["path"]).suffix.lower() in (".wav",".flac"))
