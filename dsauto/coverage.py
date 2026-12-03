@@ -33,7 +33,7 @@ def phones_for(path):
 def features(rec):
     prefix=rec["language"]+":"
     phones=phones_for(rec["path"]) if rec.get("path") else {}
-    out={prefix+"phone:"+p:float(n) for p,n in phones.items() if p not in ("SP","AP","sil","pau")}
+    out={prefix+"phone:"+p:float(n) for p,n in phones.items() if p not in ("sil","pau","<PAD>")}
     # Percentile range is NOT measured occupancy of every note within it.
     for key in ("pitch_hz_p10","pitch_hz_p90"):
         hz=rec.get(key)
