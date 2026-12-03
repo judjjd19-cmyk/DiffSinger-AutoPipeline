@@ -23,13 +23,15 @@ def groups_for(cfg,plan,role):
     total=sum(g["weight"] for g in plan["groups"])
     return [{**g,"target_seconds":round(hours*3600*g["weight"]/total,2)} for g in plan["groups"]]
 
-def role_records(records,role):
+def role_records(records,role,settings=None):
+    settings=settings or {}
     rows=[]
     for r in records:
         q=r.get("quality",{})
         if role=="vocoder":
-            # Native PC-NSF-HiFiGAN fine-tuning contract. Never upsample to fake bandwidth.
-            if q.get("sample_rate")!=44100 or q.get("channels") not in (1,2) or r["seconds"]<.5:
+            # Original waveform data only; no architecture or sample rate imposed.
+            rates=settings.get("vocoder_sample_rates",[])
+            if not q.get("sample_rate") or (rates and q["sample_rate"] not in rates) or r["seconds"]<=0:
                 continue
         features=dict(r.get("coverage_features",{}))
         if role in ("acoustic","vocoder"):
@@ -61,25 +63,3 @@ def extra_rank(r,role,settings):
         score+=float(settings.get("pitch_weight",0))*min(1,math.log2(hi/lo)/2)
     return score
 
-def expression_heads(cfg):
-    heads=cfg.get("workflow",{}).get("expression_heads",[])
-    allowed={"energy","breathiness","voicing","tension"}
-    if not isinstance(heads,list) or any(h not in allowed for h in heads):
-        raise ValueError("Unsupported expression head")
-    if {"energy","breathiness","voicing"}<=set(heads):
-        raise ValueError("Energy, breathiness and voicing are coupled; choose at most two")
-    return sorted(set(heads))
-
-def apply_expression(cfg,kind,native):
-    # Preserve legacy explicit native variance configuration if no new policy was specified.
-    if "expression_heads" not in cfg.get("workflow",{}):
-        return native
-    heads=set(expression_heads(cfg))
-    flags={h:h in heads for h in ("energy","breathiness","voicing","tension")}
-    if kind=="variance":
-        flags.update(dur=True,pitch=True)
-    native["variance"]=flags
-    overrides=native.get("overrides",{})
-    for h in ("energy","breathiness","voicing","tension"):
-        overrides.pop(("predict_" if kind=="variance" else "use_")+h+("" if kind=="variance" else "_embed"),None)
-    return native
