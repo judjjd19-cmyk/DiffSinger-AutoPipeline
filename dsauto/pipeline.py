@@ -1,0 +1,246 @@
+"""User-supplied corpus -> readiness -> native preparation -> optimization -> voicebank."""
+import copy
+import hashlib
+import re
+from collections import defaultdict
+from pathlib import Path
+
+from .core import work, write, read, digest, file_hash
+from .agent import plan
+from .select import select
+from .readiness import evaluate, prepared_readiness
+from .mvt import Toolkit
+from .optimizer import job, optimize
+from .strategy import strategy, merge_settings
+
+RUNNING={"preparing","building","optimizing","assembling"}
+JOB_ACTIVE={"queued","running"}
+OPT_ACTIVE={"training_trial","resuming_trial","evaluating_trial","training_final",
+            "resuming_final","retrying_final","evaluating_final","exporting"}
+
+def target_config(cfg):
+    c=copy.deepcopy(cfg)
+    sources=c.get("sources",[])
+    speakers={x["speaker"] for x in sources if x.get("speaker")}
+    target=c.get("target_speaker")
+    if not target and len(speakers)==1:
+        target=next(iter(speakers))
+    if not target or target not in speakers:
+        raise ValueError("Register supplied recordings and specify target_speaker when several speakers are present")
+    # No automatic voice conversion or indiscriminate mixing of different target voices.
+    c["selection"]={**c.get("selection",{}),"target_speaker":target,
+                    "require_clean_vocal":True,"pcm_only":True}
+    return c,target
+
+def source_signature(sources):
+    """The staged recordings and annotations are the frozen input to each preparation."""
+    items=[]
+    for s in sources:
+        folder=Path(s["folder"])
+        for p in sorted(folder.rglob("*")):
+            if p.is_file() and p.suffix.lower() in (".wav",".flac",".txt",".lab",".csv",".ds",".textgrid"):
+                items.append([str(p),file_hash(p)])
+    return digest({"sources":sources,"files":items})
+
+def original_id(name):
+    # mVocalToolkit preparation names: <original stem>-<relative-path hash>-<slice>.
+    # Staging uses the original audio SHA-256 as its stem.
+    m=re.fullmatch(r"([0-9a-f]{64})-[0-9a-f]{8}-[0-9]+(?:_[0-9]+)?",name)
+    if not m:
+        raise ValueError("Cannot establish original recording for prepared segment "+name)
+    return m.group(1)
+
+def freeze_split(result,validation_originals=3):
+    """Choose held-out originals and include every segment of those originals."""
+    config=copy.deepcopy(result["spec"])
+    for ds in config["datasets"]:
+        folder=Path(ds["raw_data_dir"])/"wavs"
+        groups=defaultdict(list)
+        for p in sorted(folder.iterdir()):
+            if p.is_file() and p.suffix.lower() in (".wav",".flac"):
+                groups[original_id(p.stem)].append(p.stem)
+        if len(groups)<2:
+            raise ValueError("At least two independent prepared originals required per speaker/language")
+        ordered=sorted(groups,key=lambda s:hashlib.sha256(s.encode()).hexdigest())
+        count=min(validation_originals,max(1,len(ordered)//5),len(ordered)-1)
+        ds["test_prefixes"]=sorted(n for g in ordered[:count] for n in groups[g])
+    return config
+
+def prepare_body(cfg,src,out):
+    w=cfg.get("workflow",{})
+    p=w.get("preparation",{})
+    return {**p,"folder":src["folder"],"out_dir":str(out),"language":src["language"],
+            "extra_languages":[l for l in cfg["languages"] if l!=src["language"]],
+            "phonemizer_profiles":w.get("phonemizer_profiles",{}),
+            "label_mode":p.get("label_mode","missing"),"label_model":p.get("label_model","auto"),
+            "segment":True,"estimate_notes":True,"write_ds":True,
+            "f0_method":p.get("f0_method","auto"),"cache":"use"}
+
+def export_folder(report):
+    export=report.get("export",{}).get("result",{})
+    path=export.get("out_dir")
+    if not path or not (Path(path)/"dsconfig.yaml").is_file():
+        raise ValueError("Native export did not return a usable DiffSinger component folder")
+    return str(Path(path).resolve())
+
+def save(root,result):
+    write(root/"pipeline_report.json",result)
+    return result
+
+def advance(cfg,start=False,refresh=False):
+    c,target=target_config(cfg)
+    root=work(c)
+    state_path=root/"pipeline_state.json"
+    opt=copy.deepcopy(c.get("optimization",{}))
+    roles=("joint",) if c.get("pipeline",{}).get("shared_corpus",True) else ("acoustic","variance")
+    # Keep analysis/preparation independent from training budget choices.
+    identity=digest({"goal":c["goal"],"languages":c["languages"],"sources":c["sources"],
+                     "budget_hours":c["budget_hours"],"selection":c["selection"],
+                     "audio":c.get("audio",{}),"llm":c.get("llm",{}),"technique":c.get("technique",{}),
+                     "workflow":c.get("workflow",{}),"readiness":c.get("readiness",{}),
+                     "optimization":opt,"strategy":c.get("strategy",{}),"roles":roles,"pipeline":c.get("pipeline",{})})
+    state=read(state_path) if state_path.exists() else None
+    if state and state["identity"]!=identity and state.get("started"):
+        return save(root,{"status":"blocked_changed_configuration","action":"Use a new work_dir for a changed active training project"})
+    if refresh and state and state.get("started"):
+        return save(root,{"status":"blocked_active_refresh","action":"Use a new work_dir to replace the corpus of an active project"})
+    if not state or state["identity"]!=identity or not state.get("started"):
+        plan(c,False)
+        selection=select(c)
+        evidence=read(root/"selection_evidence.json")
+        readiness=evaluate(c,selection,evidence,roles)
+        write(root/"data_readiness.json",readiness)
+        if readiness["status"]!="ready_for_preparation":
+            return save(root,{"status":"needs_data","target_speaker":target,"readiness":readiness})
+        if not start:
+            return save(root,{"status":"ready_for_preparation","target_speaker":target,"readiness":readiness})
+        # Freeze the staged corpus once. Later poll invocations do not repeat analysis.
+        state={"identity":identity,"started":True,"roles":list(roles),"readiness":readiness,
+               "selection":selection,"source_signatures":{r:source_signature(selection["workflow_sources"][r]) for r in roles}}
+        write(state_path,state)
+    elif not start:
+        return read(root/"pipeline_report.json") if (root/"pipeline_report.json").exists() else {"status":"started"}
+    selection=state["selection"]
+    client=Toolkit(c)
+    prepared={}
+    job_root=root/"pipeline"/identity
+    job_root.mkdir(parents=True,exist_ok=True)
+    result={"target_speaker":target,"readiness":state["readiness"],"prepared":prepared,"training":{}}
+    def done(status,**extra):
+        result.update(status=status,**extra)
+        return save(root,result)
+    for role in roles:
+        sources=selection["workflow_sources"][role]
+        role_root=job_root/role
+        role_root.mkdir(exist_ok=True)
+        # Check the snapshot before first preparation only; native jobs own their inputs.
+        signature_path=role_root/"source_signature.json"
+        if not signature_path.exists():
+            if source_signature(sources)!=state["source_signatures"][role]:
+                return done("blocked_changed_sources",role=role)
+            write(signature_path,{"signature":state["source_signatures"][role]})
+        ready_sources=[]
+        for index,src in enumerate(sources):
+            out=role_root/("prepared-"+str(index))
+            body=prepare_body(c,src,out)
+            response=job(client,role_root/("prepare-"+str(index)+".json"),"/training/dataset/prepare",body)
+            if response["status"] in JOB_ACTIVE:
+                return done("preparing",role=role,source=index,job=response)
+            if response["status"]!="done":
+                return done("blocked_preparation",role=role,source=index,job=response)
+            res=response.get("result",{})
+            if not res.get("count"):
+                return done("blocked_empty_preparation",role=role,source=index,job=response)
+            ready_sources.append({"folder":res["out_dir"],"speaker":src["speaker"],"language":src["language"],
+                                  "role":src["role"],"license":src.get("license","")})
+        w=c.get("workflow",{})
+        body={"sources":ready_sources,"out_dir":str(role_root/"dataset"),
+              "dictionaries":w.get("dictionaries",{}),"extra_phonemes":w.get("extra_phonemes",[]),
+              "phonemizer_profiles":w.get("phonemizer_profiles",{}),"validation_files":3}
+        response=job(client,role_root/"build.json","/training/dataset/build",body)
+        if response["status"] in JOB_ACTIVE:
+            return done("building",role=role,job=response)
+        if response["status"]!="done":
+            return done("blocked_build",role=role,job=response)
+        data=response["result"]
+        readiness=prepared_readiness(c,data)
+        prepared[role]=readiness
+        write(role_root/"prepared_readiness.json",readiness)
+        if readiness["status"]!="ready_for_trial":
+            return done("needs_data_after_preparation",role=role)
+        config_path=role_root/"prepared-config.json"
+        if not config_path.exists():
+            try:
+                native=freeze_split(data,int(c.get("readiness",{}).get("validation_originals",3)))
+            except ValueError as exc:
+                return done("blocked_split",role=role,reason=str(exc))
+            write(config_path,native)
+        prepared[role]["config"]=str(config_path)
+    # Both roles must pass their preparation gate before training starts.
+    for model_role in ("acoustic","variance"):
+        role="joint" if "joint" in roles else model_role
+        native=read(prepared[role]["config"])
+        model_root=job_root/model_role/"training"
+        model_root.mkdir(parents=True,exist_ok=True)
+        spec_path=model_root/"spec.json"
+        if not spec_path.exists():
+            policy=strategy(c,role) if c.get("strategy",{}).get("enabled",True) else None
+            w=c.get("workflow",{})
+            overrides=merge_settings(w.get("training",{}),policy["settings"]) if policy else w.get("training",{})
+            overrides=merge_settings(w.get(model_role+"_settings",{}),overrides)
+            # Only allowed training settings; managed dataset/dictionary/paths cannot be replaced.
+            for k in ("datasets","dictionaries","data_report","phonemizer_profiles","dataset_review","prepare_only","finetune"):
+                overrides.pop(k,None)
+            native.update(overrides)
+            native.setdefault("preset",{})["goal"]="full"
+            spec={"kind":"diffsinger_"+model_role,"device":policy["hardware"]["device"] if policy else w.get("device","auto"),
+                  "config":native}
+            write(spec_path,spec)
+        sub=copy.deepcopy(c)
+        sub["work_dir"]=str(model_root)
+        sub["optimization"]={**opt,"spec":str(spec_path),"export":True}
+        # The caller can supply a genuinely independent variance holdout if desired.
+        # Otherwise native validation loss is used; no fabricated reference.
+        report=optimize(sub,True)
+        result["training"][model_role]=report
+        if report["status"] in OPT_ACTIVE:
+            return done("optimizing",model=model_role,optimizer_status=report["status"])
+        if report["status"]!="completed":
+            return done("blocked_training",model=model_role,optimizer_status=report["status"])
+    try:
+        ac=export_folder(result["training"]["acoustic"])
+        va=export_folder(result["training"]["variance"])
+    except ValueError as exc:
+        return done("blocked_export",reason=str(exc))
+    if not client.get("/training/features").get("voicebank_component_check"):
+        return done("blocked_assembly",reason="Toolkit lacks checked component assembly")
+    bank={"name":c.get("workflow",{}).get("name","voice"),"out_dir":str(job_root/"voicebank"),
+          "acoustic":ac,"variance":[va],"default_language":c["languages"][0],
+          "phonemizer_profiles":c.get("workflow",{}).get("phonemizer_profiles",{}),
+          "licenses":sorted({s["license_evidence"] for s in c["sources"] if s.get("license_evidence")}),
+          "overwrite":False}
+    # A compatible pretrained/custom vocoder is used; independent training stays optional.
+    if c.get("pipeline",{}).get("vocoder_export"):
+        bank["vocoder"]=c["pipeline"]["vocoder_export"]
+    assembly_journal=job_root/"assembly.json"
+    if assembly_journal.exists():
+        body=read(assembly_journal)["request"]
+        if body["assembly"]!=bank:
+            return done("blocked_changed_assembly")
+    else:
+        review=client.post("/training/voicebank/check",bank)
+        write(job_root/"assembly_review.json",review)
+        if not review.get("ok"):
+            return done("blocked_component_compatibility",review=review)
+        body={"assembly":bank,"review_token":review["review_token"]}
+    response=job(client,assembly_journal,"/training/voicebank/checked",body)
+    if response["status"] in JOB_ACTIVE:
+        return done("assembling",job=response)
+    if response["status"]!="done":
+        return done("blocked_assembly",job=response)
+    bank_result=response.get("result",{})
+    errors=[p for p in bank_result.get("problems",[]) if p.get("severity")=="error"]
+    if errors:
+        return done("blocked_bank_lint",problems=errors)
+    return done("completed",voicebank=bank_result,output=bank["out_dir"],
+                quality_scope="Native held-out evaluation, not a guarantee of perceptual quality or target-style accuracy")
