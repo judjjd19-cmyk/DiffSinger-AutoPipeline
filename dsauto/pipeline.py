@@ -110,6 +110,8 @@ def phonemizer_profiles(cfg):
 def prepare_body(cfg,src,out,role="joint"):
     w=cfg.get("workflow",{})
     p=dict(w.get("preparation",{}))
+    if "segment_overrides" in src:
+        p["segment_overrides"]=src["segment_overrides"]
     if w.get("refine_boundaries",False) and "refine" not in p and not p.get("segment_overrides"):
         p["refine"]={"model":"mrefiner-ru-v0.1.0","mode":"safe"}
     return {**p,"folder":src["folder"],"out_dir":str(out),"language":src["language"],
@@ -315,6 +317,8 @@ def advance(cfg,start=False,refresh=False):
             prepared[role]={"files":data["files"],"seconds":data["seconds"],"folder":str(out),"restored_files":data.get("restored_files",0),"role_complete":True}
             continue
         ready_sources=[]
+        preparation_reports=[]
+        prepared[role]={"preparation_reports":preparation_reports}
         used_profiles={}
         for index,src in enumerate(sources):
             from .lyrics_alignment import align_source
@@ -368,11 +372,17 @@ def advance(cfg,start=False,refresh=False):
             if response["status"]!="done":
                 return done("uncertain_native_job" if response["status"] in ("uncertain","paused") else "blocked_preparation",role=role,source=index,job=response)
             res=response.get("result",{})
+            preparation_reports.append({"source":index,"folder":res.get("out_dir"),"count":res.get("count",0),
+                                        "problems":res.get("problems",[]),"conversions":res.get("conversions",[])})
             if not res.get("count"):
-                return done("blocked_empty_preparation",role=role,source=index,job=response)
+                # A rejected recording group need not discard valid material
+                # from another group. Keep native findings for the final report.
+                continue
             used_profiles.update(res.get("phonemizer_profiles",body.get("phonemizer_profiles",{})))
             ready_sources.append({"folder":res["out_dir"],"speaker":src["speaker"],"language":src["language"],
                                   "role":src["role"],"license":src.get("license","")})
+        if not ready_sources:
+            return done("blocked_empty_preparation",role=role,reason="No usable prepared recordings",preparation_reports=preparation_reports)
         w=c.get("workflow",{})
         body={"sources":ready_sources,"out_dir":str(job_root/"datasets"/role),
               "dictionaries":w.get("dictionaries",{}),"extra_phonemes":w.get("extra_phonemes",[]),
@@ -400,6 +410,7 @@ def advance(cfg,start=False,refresh=False):
             return done("uncertain_native_job" if response["status"] in ("uncertain","paused") else "blocked_build",role=role,job=response)
         data=response["result"]
         readiness=prepared_readiness(c,data)
+        readiness["preparation_reports"]=preparation_reports
         # Recheck duration retained by native preparation and builder; excluded material cannot count.
         selected_entry=selection["roles"][role]
         ratio=float(c.get("readiness",{}).get("min_goal_fraction",0.8))
