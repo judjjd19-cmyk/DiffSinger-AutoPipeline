@@ -44,6 +44,9 @@ def evaluate(cfg,selection,evidence,roles):
             warnings.append({"code":"unlabeled_data","action":"Run automatic labeling before training; absence of source labels is not a data deficit"})
         if selection.get("technique",{}).get("status")!="validated":
             warnings.append({"code":"approximate_style","action":"Style grouping is audio-text similarity, not verified technique recognition"})
+        quality_reviews=[{"path":r["path"],"flags":r.get("quality",{}).get("review",[]),"lyrics_cer":r.get("quality",{}).get("lyrics_cer")} for r in selected if r.get("quality",{}).get("review") or r.get("quality",{}).get("lyrics_cer") is not None]
+        if quality_reviews:
+            warnings.append({"code":"source_quality_review","recordings":quality_reviews,"action":"Review flagged low-tail naturalness/voice similarity or lyrics disagreement; these are not definitive defects"})
         if not selected:
             missing.append({"code":"no_eligible_audio","action":"Provide authorized clean WAV/FLAC target-speaker recordings for this role"})
         reports[role]={"status":"needs_data" if missing else "ready_for_preparation",
@@ -55,7 +58,7 @@ def evaluate(cfg,selection,evidence,roles):
     used={p["id"] for role in roles for p in selection["roles"][role]["selected"]}
     for r in evidence["records"]:
         if r["id"] in used: continue
-        reasons=[]
+        reasons=list(r.get("quality",{}).get("exclusion_reasons",[]))
         if not r.get("clean_vocal"): reasons.append("not_declared_clean_vocal")
         if r["rms"]<=float(cfg.get("selection",{}).get("min_rms",.0001)): reasons.append("very_low_signal")
         if r["near_clip_fraction"]>float(cfg.get("selection",{}).get("max_clip_fraction",.03)): reasons.append("clipping")
@@ -84,5 +87,32 @@ def prepared_readiness(cfg,result):
     for lang in cfg["languages"]:
         if not any(s["language"]==lang and s.get("files",0)>=2 for s in speakers):
             blockers.append({"code":"prepared_language_missing","language":lang})
+    # Official MakeDiffSinger guidance: cover dictionary phonemes and supplement very rare phones (<20).
+    # Count only actual prepared labels; never use an LLM to guess missing pronunciations.
+    from collections import Counter
+    import csv
+    from pathlib import Path
+    counts={}
+    for s in speakers:
+        path=Path(s.get("raw_data_dir",""))/"transcriptions.csv"
+        if not s.get("raw_data_dir") or not path.is_file(): continue
+        with path.open(encoding="utf-8-sig",newline="") as f:
+            for row in csv.DictReader(f):
+                for phone in row.get("ph_seq","").split():
+                    if phone in ("SP","AP","<PAD>"): continue
+                    lang,symbol=phone.split("/",1) if "/" in phone else (s["language"],phone)
+                    counts.setdefault(lang,Counter())[symbol]+=1
+    for lang,path in result.get("dictionaries",{}).items():
+        dp=Path(path)
+        if not dp.is_file(): continue
+        inventory=set()
+        for line in dp.read_text(encoding="utf-8-sig").splitlines():
+            parts=line.split("\t",1)
+            if len(parts)==2: inventory.update(parts[1].split())
+        inventory-=set(("SP","AP","<PAD>"))
+        missing=sorted(p for p in inventory if counts.get(lang,{}).get(p,0)==0)
+        rare={p:counts[lang][p] for p in inventory if 0<counts.get(lang,{}).get(p,0)<20}
+        if missing: blockers.append({"code":"dictionary_phone_missing","language":lang,"phones":missing,"action":"Add words/syllables containing these phones or correct the intended dictionary"})
+        if rare: warnings.append({"code":"rare_dictionary_phone","language":lang,"counts":rare,"action":"Official MakeDiffSinger recommends adding recordings for very rare phonemes (e.g. <20 occurrences)"})
     return {"status":"needs_data" if blockers else "ready_for_trial","blockers":blockers,"warnings":warnings,
             "seconds":result.get("seconds"),"files":result.get("files"),"phonemes":phones}
