@@ -28,15 +28,15 @@ def allocate(records,groups,exclusions,role,settings):
         def score(r):
             q=r.get("quality",{})
             quality=max(0,min(1,(q.get("singmos_mean",1)-1)/4))
-            return (float(settings["quality_weight"])*quality
-                    +float(settings["coverage_weight"])*gain(r,counts,targets)
+            return (float(settings.get("quality_weight",.50))*quality
+                    +float(settings.get("coverage_weight",.40))*gain(r,counts,targets)
                     +extra_rank(r,role,settings)
                     -float(settings.get("quality_review_penalty",.1))*len(q.get("review",[]))
                     -.05*max(0,r["seconds"]-(target-total))/max(1,target-total))
         while remaining and total<target:
             r=max(remaining,key=lambda r:(score(r),r["id"]))
             remaining.remove(r)
-            counts.update(r["coverage_features"])
+            counts.update(r.get("coverage_features",{}))
             total+=r["seconds"]
             picked.append({"group":"waveform","id":r["id"],"seconds":r["seconds"],
                            "similarity":None,"exclusion_margin":None})
@@ -182,8 +182,8 @@ def select(cfg):
     from .quality import assess
     records,quality_report=assess(cfg,records)
     records = enrich(records)
-    from .technique import fit_and_score
-    records,technique_report=fit_and_score(cfg,plan,records)
+    from .technique import annotated_scores
+    records,technique_report=annotated_scores(cfg,plan,records)
     write(work(cfg)/"selection_evidence.json",{"records":records,"errors":errors})
     report = {"plan_key":plan["key"],"analysis_errors":errors,"technique":technique_report,"quality":quality_report["models"],"roles":{},"workflow_sources":{}}
     for role in ("joint","acoustic","variance","vocoder"):
