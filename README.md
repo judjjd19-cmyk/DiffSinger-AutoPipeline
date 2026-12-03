@@ -5,7 +5,7 @@ Runtime-independent, user-supplied-data singing-model production agent. Natural-
 ## Install
 Python 3.10+; install PyTorch appropriate for your device first.
 ```sh
-pip install -e ".[audio,llm]"
+pip install -e ".[audio,llm,quality]"
 uv tool install git+https://github.com/Megageorgio/mVocalToolkit
 mvt serve --no-update
 ```
@@ -101,3 +101,16 @@ No notebook, audio collection, GPU training or actual training test was performe
 
 ## Implementation status
 The default agent is implemented in dsauto/pipeline.py and dsauto/readiness.py. The full source path is committed but has not been executed with an actual toolkit server or GPU. Readiness is a configurable production policy, not proof of model quality. Training/export compatibility and final audio quality require real execution. No external audio acquisition or notebook is included in the integrated command.
+
+## Research-based source-data evaluation
+The default agent now scores supplied audio with fixed specialist algorithms, not with an LLM asked to search research or invent quality scores. The LLM interprets the user goal and proposes style priorities only. Evaluation policies are implemented in source.
+
+- [MakeDiffSinger official forced-alignment guide](https://github.com/openvpi/MakeDiffSinger/tree/main/acoustic_forced_alignment): clean unaccompanied single-singer recordings, source sample rate above 32 kHz, 5–15 second slices, dictionary phoneme coverage, supplement very rare phonemes (e.g. fewer than 20). The integrated runner defaults to max 15-second native pause-based segmentation (long phrases can exceed it). Native signal metrics use original channels and sampling rate, not upsampled/downmixed values. Missing intended dictionary phones block training; rare phones are explicitly reported. Source sampling rate is not proof of genuine bandwidth or absence of upsampling.
+- [SingMOS](https://arxiv.org/abs/2406.10911), [SingMOS-Pro](https://arxiv.org/abs/2510.01812), [official predictor](https://github.com/South-Twilight/SingMOS): pinned v1.1.2 public predictor runs on sampled non-silent windows at 16 kHz; mean and lower-tail MOS influence selection. These are model predictions, not human MOS or proven measures of source training usefulness. Choose singmos_v1 for a lighter model. No research-unsupported universal MOS pass threshold is imposed; configurable min_singmos is optional.
+- [SoulX-Singer-Eval](https://github.com/Soul-AILab/SoulX-Singer-Eval): separate naturalness, speaker similarity, pronunciation and melodic metrics. WavLM-base-plus-sv supplies leave-one-out within-speaker/language embedding similarity; low-tail robust outliers are advisory, not identity verification. Whisper CER/WER against authorized human reference lyrics is optional; singing ASR errors can reflect the recognizer and are not definitive pronunciation defects.
+- [GTSinger](https://papers.nips.cc/paper_files/paper/2024/hash/023d2c1a17cf35b11a0cbb43a0677c91-Abstract-Datasets_and_Benchmarks_Track.html): diverse techniques and accurate phoneme alignment motivate separate coverage evidence. The existing optional supervised style classifier still needs real annotations.
+- Optional DNSMOS P.835 (`pip install -e ".[noise]"`, quality.dnsmos=true) reports speech-domain signal/background/overall estimates; singing domain transfer is unvalidated. It is advisory, not a hard reject or calibrated reverb/music detector.
+
+Quality models run sequentially with cached results per audio hash. Missing required evaluators block the integrated path with a technical error rather than inventing a score. Per-recording findings are in work/quality_report.json, and selection/readiness consume the evidence. Robust low-tail flags reduce ranking priority but do not automatically erase rare styles. The default sample-rate rule is deliberately conservative and configurable; a low source sample rate is not repaired by artificial upsampling.
+
+For optional lyrics comparison, set quality.lyrics_manifest to an absolute path to a JSON array of objects with path (relative to manifest), language, and lyrics (human reference text). Set quality.asr_model to change the default multilingual Whisper-small. No reference means no CER/WER claim. Do not commit these private inputs. Quality dependencies must be installed in the scoring environment; actual pretrained inference and integrated GPU execution remain untested.
