@@ -1,5 +1,6 @@
 """Measured coverage and diversity; no fabricated phonemes or style labels."""
 import csv
+import json
 import math
 from collections import Counter
 from pathlib import Path
@@ -28,7 +29,50 @@ def phones_for(path):
                 for row in csv.DictReader(f):
                     if row.get("name")==p.stem and row.get("ph_seq"):
                         return Counter(row["ph_seq"].split())
+    for row in score_rows(p):
+        if row.get("ph_seq"):
+            return Counter(row["ph_seq"].split())
     return Counter()
+
+def score_rows(path):
+    p=Path(path)
+    for ds in (p.with_suffix(".ds"),p.parent/"ds"/(p.stem+".ds"),p.parent.parent/"ds"/(p.stem+".ds")):
+        if not ds.is_file():
+            continue
+        try:
+            raw=json.loads(ds.read_text(encoding="utf-8-sig"))
+            rows=raw if isinstance(raw,list) else [raw]
+            if all(isinstance(row,dict) for row in rows):
+                return rows
+        except (OSError,ValueError):
+            continue
+    for table in (p.parent/"transcriptions.csv",p.parent.parent/"transcriptions.csv"):
+        if table.is_file():
+            with table.open(encoding="utf-8-sig",newline="") as f:
+                return [r for r in csv.DictReader(f) if r.get("name")==p.stem]
+    return []
+
+def score_features(rec,phones):
+    prefix=rec["language"]+":"
+    out={}
+    seconds=rec.get("seconds",0)
+    if seconds>0 and phones:
+        rate=sum(n for p,n in phones.items() if p not in ("SP","AP","sil","pau"))/seconds
+        out[prefix+"phone_rate:"+str(int(rate//2)*2)]=1.0
+    for row in score_rows(rec["path"]):
+        notes=str(row.get("note_seq","")).split()
+        dur=str(row.get("note_dur","")).split()
+        if not notes or len(notes)!=len(dur):
+            continue
+        for note,value in zip(notes,dur):
+            if note.lower() in ("rest","sp","ap"):
+                continue
+            try: sec=float(value)
+            except (ValueError,TypeError): continue
+            if math.isfinite(sec) and sec>0:
+                k=prefix+"note_duration:"+str(math.floor(math.log2(sec)))
+                out[k]=out.get(k,0)+1
+    return out
 
 def features(rec):
     prefix=rec["language"]+":"
@@ -40,6 +84,7 @@ def features(rec):
         if isinstance(hz,(int,float)) and hz>0 and math.isfinite(hz):
             midi=69+12*math.log2(hz/440)
             out[prefix+key+":"+str(int(midi//6)*6)]=1.0
+    out.update(score_features(rec,phones))
     return out
 
 def enrich(records):
@@ -80,7 +125,7 @@ def summary(records,picked,targets,available):
                          "deficit":max(0,v-counts[k])} for k,v in sorted(targets.items())],
             "labeled_seconds":labeled,"speaker_seconds":dict(speakers),
             "pitch_feature_semantics":"sampled p10/p90 six-semitone bands",
-            "phoneme_semantics":"observed HTK/CSV labels; missing labels are unknown, not zero phoneme coverage"}
+            "phoneme_semantics":"observed HTK/CSV/DS labels; missing labels are unknown, not zero phoneme coverage"}
 
 def adapt_targets(pool,groups,targets,feature_targets,settings):
     """Allocate within each language based on best observed style, capacity and rare labels.
