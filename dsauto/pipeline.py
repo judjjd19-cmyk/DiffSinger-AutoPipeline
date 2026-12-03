@@ -82,14 +82,14 @@ def resolve_label_model(client,body):
         raise ValueError("No WFL-ASR catalog model supports "+", ".join(sorted(codes)))
     return {**body,"label_model":candidates[0]["id"]}
 
-def prepare_body(cfg,src,out):
+def prepare_body(cfg,src,out,role="joint"):
     w=cfg.get("workflow",{})
     p=w.get("preparation",{})
     return {**p,"folder":src["folder"],"out_dir":str(out),"language":src["language"],
             "extra_languages":[l for l in cfg["languages"] if l!=src["language"]],
             "phonemizer_profiles":w.get("phonemizer_profiles",{}),
             "label_mode":p.get("label_mode","missing"),"label_model":p.get("label_model","auto"),
-            "segment":True,"max_length":p.get("max_length",15),"estimate_notes":True,"write_ds":True,
+            "segment":True,"max_length":p.get("max_length",15),"estimate_notes":role!="acoustic","write_ds":True,
             "f0_method":p.get("f0_method","auto"),"cache":"use"}
 
 
@@ -191,7 +191,7 @@ def advance(cfg,start=False,refresh=False):
                 return save(root,{"status":"blocked_quality_backend","models":unavailable,"quality_errors":quality["errors"],"action":"Install or repair the configured specialist evaluators; do not acquire new audio solely because evaluation failed"})
             item=record_review(c,selection,readiness,roles)
             readiness=item["readiness"]
-            return save(root,{"status":"ready_for_preparation" if readiness["status"]=="ready_for_preparation" else "needs_data",
+            return save(root,{"status":readiness["status"],
                               "target_speaker":target,"readiness":readiness,"review_id":item["id"],
                               "goal":item["goal"],"plan":item["plan"],"training_plan":item["training"]})
         try:
@@ -256,7 +256,7 @@ def advance(cfg,start=False,refresh=False):
                     body=previous["request"]
                 else:
                     try:
-                        body=resolve_label_model(client,prepare_body(c,src,out))
+                        body=resolve_label_model(client,prepare_body(c,src,out,role))
                     except ValueError as exc:
                         return done("blocked_preparation_model",role=role,source=index,reason=str(exc))
                     if previous and previous["request"]!=body:
@@ -306,6 +306,15 @@ def advance(cfg,start=False,refresh=False):
                 return done("blocked_split",role=role,reason=str(exc))
             write(config_path,native)
         prepared[role]["config"]=str(config_path)
+    # Native checked assembly requires variance to cover acoustic phonemes.
+    # Report real missing symbols before expensive training of independent corpora.
+    if "joint" not in roles:
+        ac_phones=prepared["acoustic"].get("phonemes",{})
+        va_phones=prepared["variance"].get("phonemes",{})
+        missing={lang:sorted(set(phones)-set(va_phones.get(lang,[]))) for lang,phones in ac_phones.items()}
+        missing={lang:phones for lang,phones in missing.items() if phones}
+        if missing:
+            return done("needs_data_after_preparation",role="variance",missing_acoustic_phones=missing)
     # Both roles must pass their preparation gate before training starts.
     if vocoder_mode(c)=="train":
         approved=state.get("approved_training",{}).get("vocoder_review")
