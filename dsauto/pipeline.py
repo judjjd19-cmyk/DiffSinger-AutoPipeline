@@ -349,8 +349,8 @@ def advance(cfg,start=False,refresh=False):
     if response["status"]!="done":
         return done("blocked_assembly",job=response)
     bank_result=response.get("result",{})
-    errors=[p for p in bank_result.get("problems",[]) if p.get("severity")=="error"]
+    errors=[p for p in bank_result.get("problems",[]) if p.get("severity","error")=="error"]
     if errors:
         return done("blocked_bank_lint",problems=errors)
-    return done("completed",voicebank=bank_result,output=bank["out_dir"],
+    return done("completed",voicebank=bank_result,output=bank_result["dir"],
                 quality_scope="Native held-out evaluation, not a guarantee of perceptual quality or target-style accuracy")
