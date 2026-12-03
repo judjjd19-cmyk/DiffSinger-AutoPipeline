@@ -165,7 +165,9 @@ def prepare_labels(cfg,role,native,sources,report_path,data=None):
         if path.is_file() and any(x in CURVES for x in fields):
             try:
                 entries=read(path)
-                needed=needed or any(not valid_curve(entries[0],x) for x in fields if x in CURVES)
+                row=entries[0]
+                changed_duration=bool(task["csv"].get("ph_dur") and row.get("ph_dur")!=task["csv"]["ph_dur"])
+                needed=needed or changed_duration or any(not valid_curve(row,x) for x in fields if x in CURVES)
             except (OSError,ValueError,TypeError,IndexError,KeyError):
                 pass
     payload={"role":role,"fields":fields,"tasks":tasks,"report":str(report_path),
