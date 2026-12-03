@@ -9,9 +9,9 @@ if __package__ in (None,""):
     sys.path.insert(0,str(Path(__file__).resolve().parent.parent))
 
 from dsauto.core import read,write
-from dsauto.labels import BASE,CURVES,numeric,valid_curve,note_glide_for,REVISION
+from dsauto.labels import BASE,CURVES,numeric,valid_curve,note_glide_for,same_durations,REVISION
 
-def extract(row,audio,fields,device=None):
+def extract(row,audio,fields,device=None,on_curve=None):
     # Match pinned upstream default feature grid and WORLD decomposition.
     import librosa
     import numpy as np
@@ -51,6 +51,8 @@ def extract(row,audio,fields,device=None):
                 raise ValueError("Nonfinite upstream "+field)
             row[field]=" ".join(format(float(v),".7g") for v in values)
             row[field+"_timestep"]=str(dt)
+            if on_curve is not None:
+                on_curve(field,row)
     return row
 
 def process(payload):
@@ -79,11 +81,11 @@ def process(payload):
             for field in canonical:
                 value=task["csv"].get(field)
                 if value and row.get(field)!=value:
-                    if field=="ph_dur":
+                    if field=="ph_dur" and not same_durations(row.get(field),value):
                         for curve in CURVES:
                             row.pop(curve,None)
                             row.pop(curve+"_timestep",None)
-                    if field in ("note_seq","note_dur"):
+                    if field=="note_seq" or (field=="note_dur" and not same_durations(row.get(field),value)):
                         row.pop("note_glide",None)
                     row[field]=value
                     changed=True
@@ -117,9 +119,12 @@ def process(payload):
                 if f in CURVES and f not in todo:
                     report["reused"][f]=report["reused"].get(f,0)+1
             if todo:
+                def save_curve(field,updated):
+                    write(path,[updated])
+                    report["extracted"][field]=report["extracted"].get(field,0)+1
                 retry_cpu=False
                 try:
-                    row=extract(row,task["audio"],todo)
+                    row=extract(row,task["audio"],todo,on_curve=save_curve)
                 except RuntimeError as exc:
                     if "out of memory" not in str(exc).lower():
                         raise
@@ -129,10 +134,9 @@ def process(payload):
                     import torch
                     gc.collect()
                     if torch.cuda.is_available(): torch.cuda.empty_cache()
-                    row=extract(row,task["audio"],todo,device="cpu")
-                write(path,[row])
-                for f in todo:
-                    report["extracted"][f]=report["extracted"].get(f,0)+1
+                    remaining=[f for f in todo if not valid_curve(row,f)]
+                    if remaining:
+                        row=extract(row,task["audio"],remaining,device="cpu",on_curve=save_curve)
             if "note_glide" in fields:
                 glide=str(row.get("note_glide","")).split()
                 notes=row["note_seq"].split()
