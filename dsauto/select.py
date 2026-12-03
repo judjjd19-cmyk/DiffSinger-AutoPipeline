@@ -148,9 +148,14 @@ def stage(cfg,role,picked,records):
         # Keep original audio format; upstream handles conversion.
         dest = folder/(new_name+p.suffix.lower())
         copy_checked(p,dest,r["id"])
+        by_suffix={}
         for side in sidecars:
-            suffix = side.suffix
-            target = folder/(new_name+suffix)
+            suffix=side.suffix.lower()
+            if suffix in by_suffix and file_hash(by_suffix[suffix])!=file_hash(side):
+                raise ValueError("Conflicting source annotations: "+str(p))
+            by_suffix[suffix]=side
+        for suffix,side in by_suffix.items():
+            target=folder/(new_name+(".TextGrid" if suffix==".textgrid" else suffix))
             copy_checked(side,target)
         matched = []
         for cs in csvs:
@@ -190,7 +195,7 @@ def select(cfg):
     records,technique_report=annotated_scores(cfg,plan,records)
     write(work(cfg)/"selection_evidence.json",{"records":records,"errors":errors})
     report = {"plan_key":plan["key"],"analysis_errors":errors,"technique":technique_report,"quality":quality_report["models"],"roles":{},"workflow_sources":{}}
-    for role in ("acoustic","variance","vocoder"):
+    for role in dict.fromkeys(cfg.get("pipeline",{}).get("roles",["acoustic","variance","vocoder"])):
         settings=settings_for(cfg,role)
         role_rows=role_records(records,role,settings)
         picked,coverage = allocate(role_rows,groups_for(cfg,plan,role),plan["exclusions"],role,settings)
@@ -198,8 +203,7 @@ def select(cfg):
         eligible = [r for r in role_rows if required <= set(r["roles"]) and not r.get("quality",{}).get("exclusion_reasons") and (role != "vocoder" or r["clean_vocal"])]
         avail, ft = inventory(eligible,None if role=="vocoder" else settings.get("target_phones"))
         report["roles"][role] = {"selected":picked,"coverage":coverage,"measured_coverage":summary(role_rows,picked,ft,avail),"policy":{k:settings[k] for k in ("coverage_weight","quality_weight","technique_weight","speaker_weight","pitch_weight")}}
-        if role in cfg.get("pipeline",{}).get("roles",["acoustic","variance","vocoder"]):
-            report["workflow_sources"][role] = stage(cfg,role,picked,records)
+        report["workflow_sources"][role] = stage(cfg,role,picked,records)
     used={p["id"] for r in report["roles"].values() for p in r["selected"]}
     report["restored_sources"]=[{"id":r["id"],"original_id":r["original_id"],"original_sample_rate":r["original_sample_rate"],"history":r["restoration_history"]} for r in records if r["id"] in used and "original_id" in r]
     write(work(cfg)/"selection.json",report)
