@@ -54,13 +54,17 @@ def evaluate_pair(reference,generated):
             "matched_voiced_frames":int(mask.sum()),"generated_clip_fraction":float(np.mean(np.abs(b)>=0.999))}
 
 def assess(run,step):
-    samples=run.get("samples",{})
-    files=samples.get(str(step),samples.get(step,[])) if isinstance(samples,dict) else []
+    """Pair current predictions with the corresponding immutable validation reference.
+    Native DiffSinger logs gt_i only once per trainer, not at every validation.
+    """
     import re
-    pairs={}
-    items=list(files.values()) if isinstance(files,dict) else files
-    if isinstance(items,list):
-        for item in items:
+    samples=run.get("samples",{})
+    if not isinstance(samples,dict):
+        return []
+    refs={}; predictions={}
+    def paths(files):
+        items=list(files.values()) if isinstance(files,dict) else files
+        for item in items if isinstance(items,list) else []:
             if isinstance(item,dict):
                 item=item.get("path")
             if not isinstance(item,str):
@@ -68,14 +72,28 @@ def assess(run,step):
             p=Path(item)
             if not p.is_absolute():
                 p=Path(run["dir"])/p
-            m=re.search(r"(gt|diff)_(\d+)\.wav$",p.name)
-            if m:
-                pairs.setdefault(m.group(2),{})[m.group(1)]=str(p)
+            match=re.fullmatch(r"(gt|diff)_(\d+)\.wav",p.name)
+            if match:
+                yield match[1],match[2],p
+    history=[]
+    for k,files in samples.items():
+        try: n=int(k)
+        except (ValueError,TypeError): continue
+        if n<=int(step):
+            history.append((n,files))
+    for n,files in sorted(history,key=lambda x:x[0]):
+        for kind,ident,p in paths(files):
+            if kind=="gt" and p.is_file():
+                refs[ident]=p
+            elif kind=="diff" and n==int(step):
+                predictions[ident]=p
     metrics=[]
-    for ident,p in sorted(pairs.items()):
-        if "gt" not in p or "diff" not in p:
-            continue
-        metrics.append({"sample":ident,"reference_path":p["gt"],"generated_path":p["diff"],"reference_hash":file_hash(p["gt"]),**evaluate_pair(p["gt"],p["diff"])})
+    for ident,p in sorted(predictions.items(),key=lambda x:int(x[0])):
+        if ident not in refs:
+            raise ValueError("Missing native ground truth for validation sample "+ident)
+        ref=refs[ident]
+        metrics.append({"sample":ident,"reference_path":str(ref),"generated_path":str(p),
+                        "reference_hash":file_hash(ref),**evaluate_pair(ref,p)})
     return metrics
 
 def choose(rows,kind):
