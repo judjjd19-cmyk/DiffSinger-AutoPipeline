@@ -107,7 +107,14 @@ def process(cfg,records):
                 key=digest({"input":source_hash,"action":action,"options":stage_options,"revision":2})
                 cache=work(cfg)/"restoration"
                 old=cache/legacy
-                folder=old if (old/"result.json").is_file() and (old/"audio.wav").is_file() else cache/key
+                folder=cache/key
+                pointer=folder/"reuse.json"
+                if pointer.is_file():
+                    previous=cache/read(pointer)["key"]
+                    if (previous/"result.json").is_file() and (previous/"audio.wav").is_file():
+                        folder=previous
+                if (old/"result.json").is_file() and (old/"audio.wav").is_file() and not (folder/"result.json").is_file():
+                    folder=old
                 folder.mkdir(parents=True,exist_ok=True)
                 dest=folder/"audio.wav";meta=folder/"result.json"
                 if meta.is_file() and dest.is_file() and read(meta).get("sha256")==file_hash(dest):
@@ -123,12 +130,8 @@ def process(cfg,records):
                     item={"action":action,"input_sha256":file_hash(current),"sha256":file_hash(dest),
                           "sample_rate":info.samplerate,"seconds":info.duration}
                     write(meta,item)
-                if folder==old and not (cache/key/"result.json").exists():
-                    shared=cache/key
-                    shared.mkdir(parents=True,exist_ok=True)
-                    from .select import copy_checked
-                    copy_checked(dest,shared/"audio.wav",item["sha256"])
-                    write(shared/"result.json",item)
+                if folder!=cache/key:
+                    write(cache/key/"reuse.json",{"key":folder.name})
                 history.append(item)
                 current=dest
         except Exception as exc:
