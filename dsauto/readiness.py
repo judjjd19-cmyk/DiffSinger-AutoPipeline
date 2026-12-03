@@ -17,7 +17,7 @@ def evaluate(cfg,selection,evidence,roles):
         durations=Counter()
         for r in selected: durations[r["language"]]+=r["seconds"]
         missing=[];warnings=[]
-        for lang in cfg["languages"]:
+        for lang in (cfg["languages"] if role!="vocoder" else []):
             if counts[lang]<min_files:
                 missing.append({"code":"recording_count","language":lang,"additional_recordings":min_files-counts[lang],
                                 "action":"Supply distinct clean recordings, not duplicate excerpts"})
@@ -32,7 +32,7 @@ def evaluate(cfg,selection,evidence,roles):
         expected=cfg.get("selection",{}).get("target_phones",{})
         observed={v["feature"]:v for v in measured.get("features",[])}
         unknown=any(":phone:" in k for k in observed)==False or measured.get("labeled_seconds",0)<sum(durations.values())
-        for lang,phones in expected.items():
+        for lang,phones in (expected.items() if role!="vocoder" else []):
             for phone in phones:
                 key=lang+":phone:"+phone
                 v=observed.get(key,{})
@@ -40,9 +40,9 @@ def evaluate(cfg,selection,evidence,roles):
                     warnings.append({"code":"phone_pending_preparation" if unknown else "rare_phone",
                                      "language":lang,"phone":phone,"observed":v.get("selected",0),
                                      "action":"Reassess after automatic alignment; provide pronunciations containing this phone if absent"})
-        if unknown:
+        if unknown and role!="vocoder":
             warnings.append({"code":"unlabeled_data","action":"Run automatic labeling before training; absence of source labels is not a data deficit"})
-        if selection.get("technique",{}).get("status")!="validated":
+        if role!="vocoder" and selection.get("technique",{}).get("status")!="validated":
             warnings.append({"code":"approximate_style","action":"Style grouping is audio-text similarity, not verified technique recognition"})
         quality_reviews=[{"path":r["path"],"flags":r.get("quality",{}).get("review",[]),"lyrics_cer":r.get("quality",{}).get("lyrics_cer")} for r in selected if r.get("quality",{}).get("review") or r.get("quality",{}).get("lyrics_cer") is not None]
         if quality_reviews:
