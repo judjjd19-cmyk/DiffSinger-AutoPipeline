@@ -18,12 +18,15 @@ def job(client,path,endpoint,body):
     if endpoint not in ("/training/dataset/prepare","/training/dataset/build","/separate","/align"):
         raise ValueError("Only data preparation endpoints are supported")
     # Preparation jobs are not covered by upstream run idempotency.
-    if path.exists() and read(path).get("rejected"):
-        # The preceding request was definitively rejected, not accepted and lost.
-        # Retry only on a later explicit advance, retaining its rejection detail.
+    if path.exists():
         old=read(path)
-        history=path.with_name(path.stem+"-rejected-"+str(time.time_ns())+".json")
-        path.replace(history)
+        if old["request"]!=body or old["endpoint"]!=endpoint:
+            raise ValueError("Job request differs from journal")
+        if old.get("rejected") or old.get("terminal",{}).get("status") in ("failed","cancelled"):
+            # A failed/cancelled or definitively rejected job is not active.
+            # A later explicit resume retries that operation only, retaining history.
+            history=path.with_name(path.stem+"-attempt-"+str(time.time_ns())+".json")
+            path.replace(history)
     if path.exists():
         state=read(path)
         if state["request"]!=body or state["endpoint"]!=endpoint:
