@@ -139,16 +139,16 @@ def stage(cfg,role,picked,records):
         csvs = list(dict.fromkeys(s for s in csvs if s.is_file()))
         selected.append((r,sidecars,csvs))
     key = digest([{"id":r["id"],"speaker":r["speaker"],"language":r["language"],"clean":r["clean_vocal"],"license":r["license_evidence"],
-                   "source":r["source"],"sidecars":[(str(s),file_hash(s)) for s in sidecars+csvs]} for r,sidecars,csvs in selected])
+                   "source":r["source"],"extra_languages":r.get("extra_languages",[]),"sidecars":[(str(s),file_hash(s)) for s in sidecars+csvs]} for r,sidecars,csvs in selected])
     root = root/key
     manifest = root/"manifest.json"
     groups = {}
     for r,sidecars,csvs in selected:
         p = Path(r["path"])
         label_source=Path(r.get("label_source") or r["path"])
-        group = digest([r["speaker"],r["language"],r["source"],r["clean_vocal"],r["license_evidence"]])[:20]
+        group = digest([r["speaker"],r["language"],r["source"],r["clean_vocal"],r["license_evidence"],r.get("extra_languages",[])])[:20]
         folder = root/group
-        entry = groups.setdefault(group,{"folder":folder,"speaker":r["speaker"],"language":r["language"],"csv":[],"clean":r["clean_vocal"],"license":r["license_evidence"]})
+        entry = groups.setdefault(group,{"folder":folder,"speaker":r["speaker"],"language":r["language"],"extra_languages":r.get("extra_languages",[]),"csv":[],"clean":r["clean_vocal"],"license":r["license_evidence"]})
         new_name = r["id"]
         # Keep original audio format; upstream handles conversion.
         dest = folder/(new_name+p.suffix.lower())
@@ -180,7 +180,7 @@ def stage(cfg,role,picked,records):
             with (entry["folder"]/"transcriptions.csv").open("w",encoding="utf-8",newline="") as f:
                 w = csv.DictWriter(f,fieldnames=fields)
                 w.writeheader();w.writerows(rows)
-        source = {"folder":str(entry["folder"]),"speaker":entry["speaker"],"language":entry["language"],"role":"main","license":entry["license"]}
+        source = {"folder":str(entry["folder"]),"speaker":entry["speaker"],"language":entry["language"],"extra_languages":entry["extra_languages"],"role":"main","license":entry["license"]}
         if role == "vocoder":
             source = {"folder":source["folder"],"speaker":source["speaker"],"license":entry["license"]}
         sources.append(source)
