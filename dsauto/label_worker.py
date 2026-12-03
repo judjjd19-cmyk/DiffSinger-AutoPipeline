@@ -101,6 +101,8 @@ def process(payload):
                 notes=row["note_seq"].split()
                 if len(glide)!=len(notes) or any(g not in ("none","up","down") for g in glide):
                     value=note_glide_for(row,Path(task["source_ds"]) if task["source_ds"] else None)
+                    if not value:
+                        value=note_glide_for(row,task.get("source_csv"))
                     if value:
                         row["note_glide"]=value
                         write(path,[row])
