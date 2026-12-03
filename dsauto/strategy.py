@@ -64,9 +64,16 @@ def strategy(cfg,role):
     from urllib.parse import urlparse
     if urlparse(url).hostname not in ("localhost","127.0.0.1","::1"):
         raise ValueError("Automatic hardware selection requires toolkit on same host")
+    key=digest({"selection":selected,"strategy":cfg.get("strategy",{}),"workflow":cfg.get("workflow",{}),"url":url})
+    path=root/("strategy-"+role+".json")
+    if path.exists():
+        cached=read(path)
+        if cached.get("strategy_key")==key:
+            return cached
     hw=hardware(cfg.get("workflow",{}).get("device","auto"))
     result=recommend(cfg,role,hw,selected["roles"][role])
     result["selection_key"]=digest(selected)
+    result["strategy_key"]=key
     write(root/("strategy-"+role+".json"),result)
     return result
 
