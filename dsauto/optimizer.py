@@ -152,6 +152,7 @@ def acoustic_metrics(run,steps):
 
 def failure(run):
     msg=(str(run.get("error_kind") or "")+" "+str(run.get("error") or "")).lower()
+    if any(x in msg for x in ("modulenotfounderror","importerror:","not a valid value for backend","undefined symbol","dll load failed")): return "runtime"
     if any(x in msg for x in ("out of memory","oom","cuda memory")): return "oom"
     if any(x in msg for x in ("nan","nonfinite","non-finite","inf loss")): return "nonfinite"
     if any(x in msg for x in ("phoneme","dictionary","alignment","transcriptions","empty dataset")): return "data"
@@ -164,6 +165,8 @@ def recovery_spec(spec,reason,attempt,folder):
     req=copy.deepcopy(spec)
     req["dir"]=str(folder);req["name"]=spec["name"]+"-recovery-"+str(attempt)
     cfg=req["config"];over=cfg.setdefault("overrides",{})
+    cfg["binary_data_dir"]=str(folder/"binary")
+    over.pop("binary_data_dir",None)
     if reason=="oom":
         for k,floor in (("max_batch_frames",1000),("max_batch_size",1)):
             base=over.get(k)
@@ -208,11 +211,27 @@ def optimize(cfg,start=False):
     points=propose(resolved,steps,budget,int(opts.get("seed",42)))
     case=variance_case(opts,resolved) if spec["kind"]=="diffsinger_variance" else None
     signature=corpus_signature(spec,root/"corpus-hashes.json")
-    identity=digest({"version":2,"spec":spec,"corpus":signature,"resolved":resolved,"steps":steps,"points":points,"case":case,
-                     "final_steps":opts.get("final_steps"),"export":opts.get("export",True)})
+    inputs={"spec":spec,"corpus":signature,"resolved":resolved,"steps":steps,"points":points,"case":case,
+            "final_steps":opts.get("final_steps"),"export":opts.get("export",True)}
+    legacy=digest({"version":2,**inputs})
+    identity=digest({"version":3,**inputs})
+    active_path=root/("optimization-active-"+spec["kind"]+".json")
+    isolated=True
+    if active_path.exists() and read(active_path)["identity"]==legacy:
+        old_path=root/"optimization"/legacy/"report.json"
+        previous=read(old_path) if old_path.exists() else {}
+        trials=previous.get("trials",[])
+        # Migrate only a completed failed attempt that never trained a single update.
+        # Keep the old journal and files intact; do not change active or trained runs.
+        if (start and previous.get("status") in ("blocked_no_valid_candidate","blocked_runtime") and trials
+                and all(t.get("status")=="failed" and t.get("step")==0 for t in trials)
+                and not previous.get("final")):
+            write(active_path,{"identity":identity,"previous_failed_identity":legacy})
+        else:
+            identity=legacy;isolated=False
     folder=root/"optimization"/identity
     folder.mkdir(parents=True,exist_ok=True)
-    variants=[apply(base,p,steps,folder/("trial-"+str(i)),"trial-"+str(i)) for i,p in enumerate(points)]
+    variants=[apply(base,p,steps,folder/("trial-"+str(i)),"trial-"+str(i),isolated_binary=isolated) for i,p in enumerate(points)]
     report_path=folder/"report.json"
     if not start:
         result={"status":"planned","identity":identity,"points":points,"variants":variants,"variance_holdout":case}
@@ -241,7 +260,10 @@ def optimize(cfg,start=False):
             row["resume"]=resume_once(client,run,folder/("trial-"+str(i)+"-resume.json"))
             return finish("blocked_resume" if row["resume"].get("status")=="blocked" else "resuming_trial",active_trial=i)
         if state!="done":
-            row["failure_kind"]=failure(run);continue
+            row["failure_kind"]=failure(run)
+            if row["failure_kind"] in ("runtime","disk"):
+                return finish("blocked_runtime",reason=row["failure_kind"])
+            continue
         val=run.get("val_loss")
         if run.get("step")!=steps or run.get("val_step")!=steps or not isinstance(val,(int,float)) or not math.isfinite(val):
             row["status"]="incomparable";continue
@@ -282,7 +304,7 @@ def optimize(cfg,start=False):
     winner=ranked[0]["index"];result["winner"]=winner
     result["variance_evaluation"]="heldout_prediction_and_loss" if case else "native_loss_only" if spec["kind"]=="diffsinger_variance" else None
     # Start a fresh full-budget run using the best tested parameters, not short-run optimizer state.
-    final=final_spec(base,points[winner],folder/"final",opts.get("final_steps"),resolved.get("val_check_interval"))
+    final=final_spec(base,points[winner],folder/"final",opts.get("final_steps"),resolved.get("val_check_interval"),isolated_binary=isolated)
     attempts=max(0,min(3,int(opts.get("recovery_attempts",2))))
     for attempt in range(attempts+1):
         native=client.post("/training/overlay",final)["overlay"]
