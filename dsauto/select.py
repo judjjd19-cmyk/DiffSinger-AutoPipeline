@@ -99,7 +99,7 @@ def stage(cfg,role,picked,records):
     manifest = root/"manifest.json"
     if manifest.exists():
         existing = read(manifest)
-        if all(Path(s["folder"]).is_dir() for s in existing):
+        if all(Path(s["folder"]).is_dir() and s.get("license") for s in existing):
             return existing
     groups = {}
     for r,sidecars,csvs in selected:
