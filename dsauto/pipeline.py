@@ -76,6 +76,45 @@ def prepare_body(cfg,src,out):
             "segment":True,"estimate_notes":True,"write_ds":True,
             "f0_method":p.get("f0_method","auto"),"cache":"use"}
 
+
+def automatic_variance_holdout(client,spec,folder):
+    """Create a native inference case from an actual held-out original's DS."""
+    overlay=client.post("/training/overlay",spec)["overlay"]
+    heads=[h for h in ("dur","pitch","energy","breathiness","voicing","tension") if overlay.get("predict_"+h)]
+    if not heads:
+        return None,"No enabled variance heads"
+    for dataset in spec["config"]["datasets"]:
+        root=Path(dataset["raw_data_dir"])
+        for name in dataset["test_prefixes"]:
+            path=root/"ds"/(name+".ds")
+            if not path.is_file(): continue
+            try:
+                ref=read(path)
+                if not isinstance(ref,list) or not ref: continue
+                valid=True
+                for seg in ref:
+                    if not all(seg.get(k) for k in ("ph_seq","ph_num","note_seq","note_dur","note_slur")):
+                        valid=False;break
+                    for h in heads:
+                        field={"dur":"ph_dur","pitch":"f0_seq"}.get(h,h)
+                        if not seg.get(field):
+                            valid=False;break
+                        if h!="dur" and not seg.get("f0_timestep" if h=="pitch" else h+"_timestep"):
+                            valid=False;break
+                if not valid: continue
+                inp=copy.deepcopy(ref)
+                for seg in inp:
+                    for h in heads:
+                        seg.pop({"dur":"ph_dur","pitch":"f0_seq"}.get(h,h),None)
+                dest=folder/"variance-holdout-input.ds"
+                if not dest.exists() or read(dest)!=inp:
+                    write(dest,inp)
+                return {"reference_ds":str(path),"input_ds":str(dest),"heads":heads,
+                        "speaker":dataset["speaker"],"language":dataset["language"]},None
+            except (ValueError,OSError,TypeError):
+                continue
+    return None,"No held-out DS contains the enabled prediction targets and required score inputs"
+
 def export_folder(report):
     export=report.get("export",{}).get("result",{})
     path=export.get("out_dir")
@@ -217,8 +256,14 @@ def advance(cfg,start=False,refresh=False):
         sub=copy.deepcopy(c)
         sub["work_dir"]=str(model_root)
         sub["optimization"]={**opt,"spec":str(spec_path),"export":True}
-        # The caller can supply a genuinely independent variance holdout if desired.
-        # Otherwise native validation loss is used; no fabricated reference.
+        if model_role=="variance" and not sub["optimization"].get("variance_holdout"):
+            holdout,reason=automatic_variance_holdout(client,read(spec_path),model_root)
+            if holdout:
+                sub["optimization"]["variance_holdout"]=holdout
+            else:
+                prepared[role]["variance_holdout_warning"]=reason
+                if c.get("readiness",{}).get("require_variance_render",False):
+                    return done("blocked_variance_holdout",reason=reason)
         report=optimize(sub,True)
         result["training"][model_role]=report
         if report["status"] in OPT_ACTIVE:
