@@ -14,7 +14,7 @@ audio = ["transformers>=5.2,<6", "torch>=2.4", "librosa>=0.10.2,<0.12", "soundfi
 
 quality = ["s3prl>=0.4.14,<0.5"]
 noise = ["torchmetrics[audio]>=1.4,<2", "onnxruntime>=1.17"]
-labels = ["pyworld>=0.3.5", "praat-parselmouth>=0.4.3", "PyYAML>=6", "scipy>=1.10", "lightning>=2.3,<3"]
+labels = ["pyworld>=0.3.5", "praat-parselmouth>=0.4.3", "PyYAML>=6", "scipy>=1.10"]
 
 audio-sr = ["universr @ git+https://github.com/woongzip1/UniverSR.git@d8636623fe0c0704296239c1d3d3c5b911ecb2e0"]
 
