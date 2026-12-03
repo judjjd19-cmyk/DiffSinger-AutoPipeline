@@ -22,8 +22,11 @@ def align_source(cfg,client,source,root):
         if not audio.is_file() or audio.suffix.lower() not in (".wav",".flac"):
             continue
         txt=audio.with_suffix(".txt")
-        if audio.stem in timed or not txt.is_file() or any(audio.with_suffix(ext).is_file() for ext in (".lab",".TextGrid",".textgrid",".ds")):
+        if audio.stem in timed or not txt.is_file() or any(audio.with_suffix(ext).is_file() for ext in (".lab",".TextGrid",".textgrid",".ds",".json")):
             continue
+        from .coverage import interval_phones
+        if interval_phones(txt):
+            continue  # Native Audacity timed labels, not lyrics text.
         lyrics=txt.read_text(encoding="utf-8-sig").strip()
         if lyrics:
             items.append({"path":str(audio),"name":audio.stem,"text":lyrics})
