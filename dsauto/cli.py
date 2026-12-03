@@ -76,6 +76,8 @@ def main():
         from .mvt import status
         result = status(cfg,args.role,args.resume)
     print(json.dumps(result,ensure_ascii=False,indent=2))
+    if isinstance(result,dict) and str(result.get("status","")).startswith("blocked_"):
+        raise SystemExit(1)
 
 if __name__=="__main__":
     main()
