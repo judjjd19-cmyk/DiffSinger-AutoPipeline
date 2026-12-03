@@ -101,29 +101,38 @@ def advance(cfg,start=False,refresh=False):
                      "optimization":opt,"strategy":c.get("strategy",{}),"roles":roles,"pipeline":c.get("pipeline",{})})
     state=read(state_path) if state_path.exists() else None
     if state and state["identity"]!=identity and state.get("started"):
-        return save(root,{"status":"blocked_changed_configuration","action":"Use a new work_dir for a changed active training project"})
+        prior=read(root/"pipeline_report.json") if (root/"pipeline_report.json").exists() else {}
+        if prior.get("status") in ("needs_data_after_preparation","blocked_split"):
+            state=None
+        else:
+            return {"status":"blocked_changed_configuration","action":"Use a new work_dir for a changed active training project"}
     if refresh and state and state.get("started"):
-        return save(root,{"status":"blocked_active_refresh","action":"Use a new work_dir to replace the corpus of an active project"})
+        prior=read(root/"pipeline_report.json") if (root/"pipeline_report.json").exists() else {}
+        if prior.get("status") not in ("needs_data_after_preparation","blocked_split"):
+            return {"status":"blocked_active_refresh","action":"Use a new work_dir to replace the corpus of an active project"}
+        state=None
     if not state or state["identity"]!=identity or not state.get("started"):
         plan(c,False)
         selection=select(c)
         evidence=read(root/"selection_evidence.json")
         readiness=evaluate(c,selection,evidence,roles)
+        readiness["model_diagnostics"]=evaluate(c,selection,evidence,("acoustic","variance","vocoder"))["roles"]
         write(root/"data_readiness.json",readiness)
         if readiness["status"]!="ready_for_preparation":
             return save(root,{"status":"needs_data","target_speaker":target,"readiness":readiness})
         if not start:
             return save(root,{"status":"ready_for_preparation","target_speaker":target,"readiness":readiness})
         # Freeze the staged corpus once. Later poll invocations do not repeat analysis.
+        signatures={r:source_signature(selection["workflow_sources"][r]) for r in roles}
         state={"identity":identity,"started":True,"roles":list(roles),"readiness":readiness,
-               "selection":selection,"source_signatures":{r:source_signature(selection["workflow_sources"][r]) for r in roles}}
+               "selection":selection,"source_signatures":signatures,"snapshot":digest({"identity":identity,"signatures":signatures})}
         write(state_path,state)
     elif not start:
         return read(root/"pipeline_report.json") if (root/"pipeline_report.json").exists() else {"status":"started"}
     selection=state["selection"]
     client=Toolkit(c)
     prepared={}
-    job_root=root/"pipeline"/identity
+    job_root=root/"pipeline"/state.get("snapshot",identity)
     job_root.mkdir(parents=True,exist_ok=True)
     result={"target_speaker":target,"readiness":state["readiness"],"prepared":prepared,"training":{}}
     def done(status,**extra):
@@ -164,6 +173,15 @@ def advance(cfg,start=False,refresh=False):
             return done("blocked_build",role=role,job=response)
         data=response["result"]
         readiness=prepared_readiness(c,data)
+        # Recheck duration retained by native preparation and builder; excluded material cannot count.
+        selected_entry=selection["roles"][role]
+        ratio=float(c.get("readiness",{}).get("min_goal_fraction",0.8))
+        actual_seconds=float(data.get("seconds") or 0)
+        selected_seconds=sum(x["seconds"] for x in selected_entry["selected"])
+        readiness["retained_fraction"]=actual_seconds/max(selected_seconds,1)
+        if actual_seconds+0.01 < selected_seconds*ratio:
+            readiness["blockers"].append({"code":"lost_prepared_audio","selected_seconds":selected_seconds,"prepared_seconds":actual_seconds,"action":"Inspect excluded labels/recordings and add or repair source material"})
+            readiness["status"]="needs_data"
         prepared[role]=readiness
         write(role_root/"prepared_readiness.json",readiness)
         if readiness["status"]!="ready_for_trial":
