@@ -30,8 +30,8 @@ class StrategyTests(unittest.TestCase):
     def test_candidates_change_lr_only(self):
         spec={"kind":"diffsinger_variance","config":{"datasets":[{"test_prefixes":["fixed"]}]}}
         out=candidates(spec,0.001,[0.5,2.0])
-        self.assertEqual(out[0]["config"]["overrides"]["lr"],0.0005)
-        self.assertEqual(out[1]["config"]["overrides"]["lr"],0.002)
+        self.assertEqual(out[0]["config"]["overrides"]["optimizer_args"]["lr"],0.0005)
+        self.assertEqual(out[1]["config"]["overrides"]["optimizer_args"]["lr"],0.002)
         self.assertNotIn("overrides",spec["config"])
 
 if __name__=="__main__":
