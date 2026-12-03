@@ -109,12 +109,35 @@ def validate(obj, cfg):
         raise ValueError("Invalid group count")
     ids, langs, descs = set(), set(), set()
     for g in groups:
-        gid, lang, desc = g["id"], g["language"], g["audio_description"]
-        weight = float(g["weight"])
-        if not isinstance(gid,str) or not gid or gid in ids or lang not in cfg["languages"] or not isinstance(desc,str) or not desc.strip() or (lang,desc) in descs or not math.isfinite(weight) or weight <= 0:
-            raise ValueError("Invalid or duplicate coverage group")
+        if not isinstance(g,dict):
+            raise ValueError("Coverage group must be an object")
+        gid, lang, desc = g.get("id"), g.get("language"), g.get("audio_description")
+        # IDs are opaque internal keys. Both JSON integer and string identifiers
+        # have the same meaning; canonicalize at the model boundary.
+        if type(gid) is int:
+            gid = str(gid)
+        if isinstance(gid,str):
+            gid = gid.strip()
+        if isinstance(desc,str):
+            desc = desc.strip()
+        if not isinstance(gid,str) or not gid:
+            raise ValueError("Invalid coverage group identifier")
+        if gid in ids:
+            raise ValueError("Duplicate coverage group identifier: "+gid)
+        if not isinstance(lang,str) or lang not in cfg["languages"]:
+            raise ValueError("Unsupported coverage group language")
+        if not isinstance(desc,str) or not desc or (lang,desc) in descs:
+            raise ValueError("Invalid or duplicate coverage group description")
+        try:
+            if isinstance(g.get("weight"),bool):
+                raise ValueError("Boolean weight")
+            weight = float(g.get("weight"))
+        except (TypeError,ValueError,OverflowError) as exc:
+            raise ValueError("Invalid coverage group weight") from exc
+        if not math.isfinite(weight) or weight <= 0:
+            raise ValueError("Invalid coverage group weight")
         ids.add(gid); langs.add(lang); descs.add((lang,desc))
-        g["weight"] = weight
+        g.update(id=gid,audio_description=desc,weight=weight)
     if set(cfg["languages"]) != langs:
         raise ValueError("Plan omits a requested language")
     for k in ("search_queries","exclusions"):
@@ -133,9 +156,19 @@ def plan(cfg, refresh=False):
         if old["key"] == key:
             return old
     messages = [{"role":"system","content":SYSTEM},{"role":"user","content":json.dumps({"goal":cfg["goal"],"languages":cfg["languages"],"budget_hours":cfg["budget_hours"]},ensure_ascii=False)}]
-    raw = complete(cfg,messages)
-    write(work(cfg)/"plan_response.json", {"response":raw})
-    result = validate(extract_json(raw),cfg)
+    response_path=work(cfg)/"plan_response.json"
+    result=None
+    if response_path.exists() and not refresh:
+        previous=read(response_path)
+        if previous.get("key")==key:
+            try:
+                result=validate(extract_json(previous["response"]),cfg)
+            except (ValueError,TypeError,KeyError,OverflowError):
+                pass
+    if result is None:
+        raw = complete(cfg,messages)
+        write(response_path, {"key":key,"response":raw})
+        result = validate(extract_json(raw),cfg)
     result["key"] = key
     write(path,result)
     return result
