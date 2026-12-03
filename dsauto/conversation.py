@@ -223,7 +223,7 @@ def chat(base,message):
             "next":"review" if changed or prior is None else "continue discussing or review"}
 
 def record_review(cfg,selection,readiness,roles):
-    from .pipeline import source_signature
+    from .pipeline import source_signature,phonemizer_profiles
     root=work(cfg)
     plan=current_plan(cfg)
     data_plan={"roles":list(roles),"settings":model_settings(cfg),
@@ -238,6 +238,7 @@ def record_review(cfg,selection,readiness,roles):
                                "scope":"Optional AI bandwidth extension; original preserved, generated frequency content disclosed."}
     from .labels import label_plan
     data_plan["labels"]=label_plan(cfg,roles)
+    data_plan["phonemizer_profiles"]=phonemizer_profiles(cfg)
     data_plan["restored_sources"]=selection.get("restored_sources",[])
     signatures={r:source_signature(selection["workflow_sources"][r]) for r in roles}
     item={"scope":"data-only-v1","config_key":digest(cfg),"plan_key":plan["key"],"plan":plan,
