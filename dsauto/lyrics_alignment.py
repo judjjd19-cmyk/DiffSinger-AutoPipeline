@@ -12,19 +12,15 @@ def align_source(cfg,client,source,root):
         return source,None
     folder=Path(source["folder"])
     # Explicitly provided text only. Existing timed annotations are not discarded.
+    from .coverage import phones_for,interval_phones
+    from .select import copy_checked
     items=[]
-    table=folder/"transcriptions.csv"
-    timed=set()
-    if table.is_file():
-        with table.open(encoding="utf-8-sig",newline="") as stream:
-            timed={row["name"] for row in csv.DictReader(stream) if row.get("ph_seq") and row.get("ph_dur")}
     for audio in sorted(folder.iterdir()):
         if not audio.is_file() or audio.suffix.lower() not in (".wav",".flac"):
             continue
         txt=audio.with_suffix(".txt")
-        if audio.stem in timed or not txt.is_file() or any(audio.with_suffix(ext).is_file() for ext in (".lab",".TextGrid",".textgrid",".ds",".json")):
+        if not txt.is_file() or phones_for(audio):
             continue
-        from .coverage import interval_phones
         if interval_phones(txt):
             continue  # Native Audacity timed labels, not lyrics text.
         lyrics=txt.read_text(encoding="utf-8-sig").strip()
@@ -53,7 +49,7 @@ def align_source(cfg,client,source,root):
         label=item.get("files",{}).get("textgrid")
         if item.get("ok") and label and Path(label).is_file():
             target=out/(item["name"]+".TextGrid")
-            shutil.copy2(label,target)
+            copy_checked(Path(label),target)
             aligned.append(item["name"])
         else:
             errors.append({"name":item["name"],"error":item.get("error","No TextGrid")})
