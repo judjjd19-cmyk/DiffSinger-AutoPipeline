@@ -1,6 +1,7 @@
 """Readiness decision from supplied recordings, not invented dataset ratings."""
 from collections import Counter
 from .core import work, read, write
+from .model_policy import settings_for
 
 def evaluate(cfg,selection,evidence,roles):
     policy=cfg.get("readiness",{})
@@ -31,7 +32,7 @@ def evaluate(cfg,selection,evidence,roles):
                                 "target_seconds":g["target_seconds"],"additional_seconds_to_policy":floor-g["selected_seconds"],
                                 "action":"Supply more clean original waveform recordings" if role=="vocoder" else "Supply more suitable recordings for this goal; CLAP assignment is approximate"})
         measured=entry.get("measured_coverage",{})
-        expected=cfg.get("selection",{}).get("target_phones",{})
+        expected=settings_for(cfg,role).get("target_phones",{})
         observed={v["feature"]:v for v in measured.get("features",[])}
         unknown=any(":phone:" in k for k in observed)==False or measured.get("labeled_seconds",0)<sum(durations.values())
         for lang,phones in (expected.items() if role!="vocoder" else []):
@@ -72,7 +73,7 @@ def evaluate(cfg,selection,evidence,roles):
             "policy":{"min_goal_fraction":ratio,"min_recordings_per_language":min_files,
                       "note":"Configurable preparation gate, not a scientifically proven universal minimum or quality guarantee."}}
 
-def prepared_readiness(cfg,result):
+def prepared_readiness(cfg,result,role=None):
     problems=result.get("problems",[])
     blockers=[p for p in problems if p.get("severity")=="error" and not p.get("excluded")]
     warnings=[p for p in problems if p not in blockers]
@@ -80,7 +81,8 @@ def prepared_readiness(cfg,result):
     for lang in cfg["languages"]:
         if not phones.get(lang):
             blockers.append({"code":"no_phones","language":lang})
-    for lang,expected in cfg.get("selection",{}).get("target_phones",{}).items():
+    policy=settings_for(cfg,role) if role else cfg.get("selection",{})
+    for lang,expected in policy.get("target_phones",{}).items():
         absent=sorted(set(expected)-set(phones.get(lang,[])))
         if absent:
             blockers.append({"code":"missing_target_phones","language":lang,"phones":absent,
