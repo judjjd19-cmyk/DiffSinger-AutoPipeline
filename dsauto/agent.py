@@ -1,4 +1,5 @@
 import json
+import gc
 import math
 import os
 import requests
@@ -31,30 +32,72 @@ def extract_json(text):
 def complete(cfg, messages):
     settings = cfg.get("llm", {})
     backend = settings.get("backend", "transformers")
-    model = settings.get("model", "Qwen/Qwen2.5-3B-Instruct")
+    model = settings.get("model", "Qwen/Qwen3.5-9B")
     if backend == "openai":
         url = settings.get("base_url", "http://127.0.0.1:8080/v1").rstrip("/")
         key = os.environ.get(settings.get("api_key_env", "DSAUTO_LLM_API_KEY"))
         headers = {"Authorization": "Bearer " + key} if key else {}
         res = requests.post(url + "/chat/completions", headers=headers, json={
-            "model":model,"messages":messages,"temperature":0.1,"max_tokens":1800}, timeout=180)
+            "model":model,"messages":messages,"temperature":0.1,"max_tokens":int(settings.get("max_new_tokens",4096))}, timeout=180)
         res.raise_for_status()
         return res.json()["choices"][0]["message"]["content"]
     if backend != "transformers":
         raise ValueError("Unknown LLM backend")
     import torch
-    from transformers import AutoTokenizer, AutoModelForCausalLM
+    from transformers import AutoConfig, AutoTokenizer, AutoModelForCausalLM, AutoModelForImageTextToText, BitsAndBytesConfig
     device = settings.get("device", "auto")
     if device == "auto":
-        device = "cuda" if torch.cuda.is_available() else "cpu"
+        device = "cuda:0" if torch.cuda.is_available() else "cpu"
+    if device == "cuda":
+        device = "cuda:0"
+    quant = settings.get("quantization", "nf4" if model=="Qwen/Qwen3.5-9B" else "none")
+    if quant not in ("nf4","none"):
+        raise ValueError("quantization must be nf4 or none")
+    if quant=="nf4" and not device.startswith("cuda"):
+        raise RuntimeError("Default 9B NF4 planner requires a CUDA GPU (T4 or better); use an explicit alternative backend on CPU")
     dtype = torch.float16 if device.startswith("cuda") else torch.float32
-    tok = AutoTokenizer.from_pretrained(model, trust_remote_code=False)
-    net = AutoModelForCausalLM.from_pretrained(model, torch_dtype=dtype, trust_remote_code=False).to(device).eval()
-    prompt = tok.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
-    inputs = tok(prompt, return_tensors="pt").to(device)
-    with torch.inference_mode():
-        out = net.generate(**inputs, max_new_tokens=1800, do_sample=False, pad_token_id=tok.eos_token_id)
-    return tok.decode(out[0, inputs["input_ids"].shape[1]:], skip_special_tokens=True)
+    revision=settings.get("revision","main")
+    cfg_model=AutoConfig.from_pretrained(model,revision=revision,trust_remote_code=False)
+    tok=AutoTokenizer.from_pretrained(model,revision=revision,trust_remote_code=False)
+    qwen35=cfg_model.model_type=="qwen3_5"
+    template={}
+    if qwen35:
+        template["enable_thinking"]=bool(settings.get("enable_thinking",False))
+    prompt=tok.apply_chat_template(messages,tokenize=False,add_generation_prompt=True,**template)
+    inputs=tok(prompt,return_tensors="pt",add_special_tokens=False)
+    max_context=int(settings.get("context_tokens",8192))
+    max_new=int(settings.get("max_new_tokens",4096))
+    if not 1<=max_new<max_context or inputs["input_ids"].shape[1]+max_new>max_context:
+        raise ValueError("Planning prompt and output budget exceed configured context; increase context explicitly")
+    kwargs={"dtype":dtype,"revision":revision,"trust_remote_code":False}
+    if quant=="nf4":
+        kwargs["quantization_config"]=BitsAndBytesConfig(load_in_4bit=True,bnb_4bit_quant_type="nf4",
+            bnb_4bit_compute_dtype=torch.float16,bnb_4bit_use_double_quant=True)
+        kwargs["device_map"]={"":device}
+        kwargs["attn_implementation"]="sdpa"
+    # The official 9B repository has the full multimodal config; use its native
+    # model class with text-only inputs, rather than assuming a text config.
+    cls=AutoModelForImageTextToText if qwen35 else AutoModelForCausalLM
+    net=None;out=None
+    try:
+        net=cls.from_pretrained(model,**kwargs).eval()
+        if quant=="nf4":
+            if not getattr(net,"is_loaded_in_4bit",False):
+                raise RuntimeError("Requested 4-bit loading was not applied")
+        else:
+            net=net.to(device)
+        inputs=inputs.to(device)
+        with torch.inference_mode():
+            out=net.generate(**inputs,max_new_tokens=max_new,do_sample=False,pad_token_id=tok.eos_token_id)
+        answer=tok.decode(out[0,inputs["input_ids"].shape[1]:],skip_special_tokens=True)
+        if "</think>" in answer:
+            answer=answer.rsplit("</think>",1)[-1].strip()
+        return answer
+    finally:
+        del net,out,inputs,tok
+        gc.collect()
+        if device.startswith("cuda"):
+            torch.cuda.empty_cache()
 
 def validate(obj, cfg):
     groups = obj.get("groups")
