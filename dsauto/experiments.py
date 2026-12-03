@@ -87,11 +87,31 @@ def assess(run,step):
                 refs[ident]=p
             elif kind=="diff" and n==int(step):
                 predictions[ident]=p
+    # Native validation metadata identifies the original recording, independently
+    # of randomness in the vocoder-generated ground-truth waveform.
+    meta_path=Path(run["dir"])/"binary"/"valid.meta"
+    meta=None
+    if meta_path.is_file():
+        import pickle
+        # This file is produced by the native binarizer in this managed run folder.
+        with meta_path.open("rb") as stream:
+            meta=pickle.load(stream)
     metrics=[]
     for ident,p in sorted(predictions.items(),key=lambda x:int(x[0])):
-        if ident not in refs:
-            raise ValueError("Missing native ground truth for validation sample "+ident)
-        ref=refs[ident]
+        if meta is not None:
+            index=int(ident)
+            name=meta["names"][index]; speaker=meta["spk_names"][index]
+            candidates=[Path(d["raw_data_dir"])/"wavs"/(name+ext)
+                        for d in run["spec"]["config"]["datasets"] if d["speaker"]==speaker
+                        for ext in (".wav",".flac")]
+            matches=list(dict.fromkeys(x for x in candidates if x.is_file()))
+            if len(matches)!=1:
+                raise ValueError("Cannot identify original validation audio: "+name)
+            ref=matches[0]
+        else:
+            if ident not in refs:
+                raise ValueError("Missing native ground truth for validation sample "+ident)
+            ref=refs[ident]
         metrics.append({"sample":ident,"reference_path":str(ref),"generated_path":str(p),
                         "reference_hash":file_hash(ref),**evaluate_pair(ref,p)})
     return metrics
