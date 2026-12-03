@@ -80,7 +80,9 @@ def resolve_label_model(client,body):
 
 def prepare_body(cfg,src,out,role="joint"):
     w=cfg.get("workflow",{})
-    p=w.get("preparation",{})
+    p=dict(w.get("preparation",{}))
+    if w.get("refine_boundaries",False) and "refine" not in p and not p.get("segment_overrides"):
+        p["refine"]={"model":"mrefiner-ru-v0.1.0","mode":"safe"}
     return {**p,"folder":src["folder"],"out_dir":str(out),"language":src["language"],
             "extra_languages":[l for l in cfg["languages"] if l!=src["language"]],
             "phonemizer_profiles":w.get("phonemizer_profiles",{}),
@@ -168,7 +170,7 @@ def advance(cfg,start=False,refresh=False):
     # Distinct data-only state; old model-training journals remain untouched.
     identity=digest({"goal":c["goal"],"languages":c["languages"],"sources":c["sources"],
                      "budget_hours":c["budget_hours"],"selection":c["selection"],
-                     "audio":c.get("audio",{}),"quality":c.get("quality",{}),"llm":c.get("llm",{}),"technique":c.get("technique",{}),
+                     "audio":c.get("audio",{}),"quality":c.get("quality",{}),"restoration":c.get("restoration",{}),"llm":c.get("llm",{}),"technique":c.get("technique",{}),
                      "workflow":c.get("workflow",{}),"readiness":c.get("readiness",{}),
                      "roles":roles,"pipeline":c.get("pipeline",{})})
     state=read(state_path) if state_path.exists() else None
@@ -360,5 +362,6 @@ def advance(cfg,start=False,refresh=False):
         # report and add a portable dataset index alongside the final metadata.
         write(output/role/"data-index.json",{"datasets":data_config["datasets"],"dictionaries":data_config["dictionaries"],"files":entry["files"],"seconds":entry["seconds"],"phonemes":entry["phonemes"]})
         manifest["roles"][role]={"folder":role,"config":role+"/dataset-config.json","files":entry["files"],"seconds":entry["seconds"],"labels":entry["labels"]["optional"]}
+    manifest["restored_sources"]=selection.get("restored_sources",[])
     write(output/"manifest.json",manifest)
     return done("completed",output=str(output),manifest=manifest)
