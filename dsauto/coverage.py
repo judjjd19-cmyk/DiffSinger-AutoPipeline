@@ -2,6 +2,7 @@
 import csv
 import json
 import math
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -24,6 +25,34 @@ def interval_phones(path):
                 if float(iv["end"])>float(iv["start"])>=0 and str(iv["text"]).strip():
                     result[str(iv["text"])]+=1
         except (OSError,ValueError,TypeError,KeyError,AttributeError):
+            return Counter()
+    elif p.suffix.lower()==".textgrid":
+        # Read Praat long and short formats. Only count interval phoneme tiers,
+        # not words, pitch points, or unlabelled gaps.
+        try:
+            content=p.read_text(encoding="utf-8-sig")
+            content=re.sub(r"\[\s*\d+\s*\]","",content)
+            token=re.compile(r'"((?:[^"]|"")*)"|([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)|(<exists>|<absent>)')
+            vals=[m.group(1).replace('""','"') if m.group(1) is not None else
+                  float(m.group(2)) if m.group(2) is not None else m.group(3)
+                  for m in token.finditer(content)]
+            if vals[:2]!=["ooTextFile","TextGrid"]:
+                return Counter()
+            i=4
+            if vals[i] in ("<exists>","<absent>"):
+                i+=1
+            tiers=int(vals[i]); i+=1
+            for _ in range(tiers):
+                kind,name=vals[i:i+2]
+                count=int(vals[i+4]); i+=5
+                if kind=="IntervalTier":
+                    for _ in range(count):
+                        start,end,phone=vals[i:i+3]; i+=3
+                        if str(name).lower() in ("phones","phone","phonemes","phoneme","ph") and end>start>=0 and str(phone).strip():
+                            result[str(phone).strip()]+=1
+                else:
+                    i+=2*count
+        except (OSError,ValueError,TypeError,IndexError):
             return Counter()
     elif p.suffix.lower()==".txt":
         for line in p.read_text(encoding="utf-8-sig").splitlines():
@@ -62,7 +91,10 @@ def phones_for(path):
                 for row in csv.DictReader(f):
                     if row.get("name")==p.stem and timed_row(row):
                         return Counter(row["ph_seq"].split())
-    for candidate in (p.with_suffix(".json"),p.with_suffix(".txt"),p.parent/"labels"/(p.stem+".json"),p.parent.parent/"labels"/(p.stem+".json")):
+    candidates=[p.with_suffix(ext) for ext in (".TextGrid",".textgrid",".json",".txt")]
+    candidates += [base/d/(p.stem+ext) for base in (p.parent,p.parent.parent)
+                   for d,ext in (("textgrid",".TextGrid"),("textgrid",".textgrid"),("labels",".json"))]
+    for candidate in candidates:
         if candidate.is_file():
             observed=interval_phones(candidate)
             if observed:
@@ -175,7 +207,7 @@ def summary(records,picked,targets,available):
                          "deficit":max(0,v-counts[k])} for k,v in sorted(targets.items())],
             "labeled_seconds":labeled,"speaker_seconds":dict(speakers),
             "pitch_feature_semantics":"sampled p10/p90 six-semitone bands",
-            "phoneme_semantics":"observed HTK/CSV/DS labels; missing labels are unknown, not zero phoneme coverage"}
+            "phoneme_semantics":"observed timed HTK/CSV/DS/TextGrid/JSON/Audacity labels; missing labels are unknown, not zero phoneme coverage"}
 
 def adapt_targets(pool,groups,targets,feature_targets,settings):
     """Allocate within each language based on best observed style, capacity and rare labels.
