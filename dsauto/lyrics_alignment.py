@@ -1,6 +1,7 @@
 """Known-lyrics alignment before native data preparation, without replacing trusted labels."""
 from pathlib import Path
 import shutil
+import csv
 from .core import read,write
 from .data_jobs import job
 
@@ -12,17 +13,22 @@ def align_source(cfg,client,source,root):
     folder=Path(source["folder"])
     # Explicitly provided text only. Existing timed annotations are not discarded.
     items=[]
+    table=folder/"transcriptions.csv"
+    timed=set()
+    if table.is_file():
+        with table.open(encoding="utf-8-sig",newline="") as stream:
+            timed={row["name"] for row in csv.DictReader(stream) if row.get("ph_seq") and row.get("ph_dur")}
     for audio in sorted(folder.iterdir()):
         if not audio.is_file() or audio.suffix.lower() not in (".wav",".flac"):
             continue
         txt=audio.with_suffix(".txt")
-        if not txt.is_file() or any(audio.with_suffix(ext).is_file() for ext in (".lab",".TextGrid",".textgrid",".ds")):
+        if audio.stem in timed or not txt.is_file() or any(audio.with_suffix(ext).is_file() for ext in (".lab",".TextGrid",".textgrid",".ds")):
             continue
         lyrics=txt.read_text(encoding="utf-8-sig").strip()
         if lyrics:
             items.append({"path":str(audio),"name":audio.stem,"text":lyrics})
-    # CSV timing annotations are authoritative; use existing native preparation.
-    if (folder/"transcriptions.csv").is_file() or not items:
+    # Existing CSV rows are authoritative only for the recordings they describe.
+    if not items:
         return source,None
     root.mkdir(parents=True,exist_ok=True)
     body={"input":{"items":items},"model":model,"language":source["language"],
