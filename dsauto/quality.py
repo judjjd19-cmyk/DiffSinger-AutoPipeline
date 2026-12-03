@@ -68,7 +68,7 @@ def speaker_engine(settings):
     name="microsoft/wavlm-base-plus-sv"
     device=device_for(settings)
     proc=Wav2Vec2FeatureExtractor.from_pretrained(name)
-    net=WavLMForXVector.from_pretrained(name).to(device).eval()
+    net=WavLMForXVector.from_pretrained(name,use_kernels=False).to(device).eval()
     def score(path):
         vectors=[]
         for clip in windows(path):
@@ -119,7 +119,7 @@ def asr_engine(settings):
     dev=device_for(settings)
     name=settings.get("asr_model","openai/whisper-small")
     pipe=pipeline("automatic-speech-recognition",model=name,
-                  device=dev,torch_dtype=torch.float16 if dev.startswith("cuda") else torch.float32,
+                  device=dev,dtype=torch.float16 if dev.startswith("cuda") else torch.float32,
                   chunk_length_s=25,stride_length_s=4)
     def score(path,language,reference):
         if not reference.strip(): raise ValueError("Empty human reference lyrics")
