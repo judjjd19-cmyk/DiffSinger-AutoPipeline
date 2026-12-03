@@ -66,6 +66,20 @@ def freeze_split(result,validation_originals=3):
         ds["test_prefixes"]=sorted(n for g in ordered[:count] for n in groups[g])
     return config
 
+def resolve_label_model(client,body):
+    """Resolve the workflow-level auto alias against the native model catalog."""
+    if body.get("label_mode")=="existing" or body.get("label_model") not in ("","auto",None):
+        return body
+    codes={body["language"],*body.get("extra_languages",[])}
+    models=client.get("/models?engine=wfl_asr")
+    candidates=[m for m in models if m.get("engine")=="wfl_asr" and codes<=set(m.get("languages") or [])]
+    if len(codes)>1:
+        candidates=[m for m in candidates if int((m.get("layout") or {}).get("generation",1))>=2 or m.get("id")=="wfl-multi13-v0.0.1"]
+    candidates.sort(key=lambda m:(not m.get("installed"),"multi13" not in m["id"],m["id"]))
+    if not candidates:
+        raise ValueError("No WFL-ASR catalog model supports "+", ".join(sorted(codes)))
+    return {**body,"label_model":candidates[0]["id"]}
+
 def prepare_body(cfg,src,out):
     w=cfg.get("workflow",{})
     p=w.get("preparation",{})
@@ -201,8 +215,30 @@ def advance(cfg,start=False,refresh=False):
         ready_sources=[]
         for index,src in enumerate(sources):
             out=role_root/("prepared-"+str(index))
-            body=prepare_body(c,src,out)
-            response=job(client,role_root/("prepare-"+str(index)+".json"),"/training/dataset/prepare",body)
+            journal=role_root/("prepare-"+str(index)+".json")
+            request_path=role_root/("prepare-"+str(index)+"-resolved.json")
+            if request_path.exists():
+                resolved=read(request_path)
+                body=resolved["body"]
+                journal=role_root/resolved["journal"]
+            else:
+                previous=read(journal) if journal.exists() else None
+                # Retain submitted and successful jobs exactly as recorded. A failed
+                # old request may be replaced only when its resolved request changes.
+                terminal=(previous or {}).get("terminal",{})
+                if previous and terminal.get("status") not in ("failed","cancelled"):
+                    body=previous["request"]
+                else:
+                    try:
+                        body=resolve_label_model(client,prepare_body(c,src,out))
+                    except ValueError as exc:
+                        return done("blocked_preparation_model",role=role,source=index,reason=str(exc))
+                    if previous and previous["request"]!=body:
+                        suffix=digest(body)[:12]
+                        journal=role_root/("prepare-"+str(index)+"-"+suffix+".json")
+                        body["out_dir"]=str(role_root/("prepared-"+str(index)+"-"+suffix))
+                write(request_path,{"body":body,"journal":journal.name})
+            response=job(client,journal,"/training/dataset/prepare",body)
             if response["status"] in JOB_ACTIVE:
                 return done("preparing",role=role,source=index,job=response)
             if response["status"]!="done":
