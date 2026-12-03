@@ -93,6 +93,11 @@ def workflow(cfg, role, start=False):
     if settings.get("vocoder_training"):
         raise ValueError("Use standalone vocoder command so clean original data is selected separately")
     name = settings.pop("name","voice")+"-"+role
+    if cfg.get("strategy",{}).get("enabled",True):
+        from .strategy import strategy, merge_settings
+        policy = strategy(cfg,role)
+        settings["device"] = policy["hardware"]["device"]
+        settings["training"] = merge_settings(settings.get("training",{}),policy["settings"])
     # No LLM-generated paths or executable commands enter this request.
     req = {**settings,"project_dir":str(root/"training"),"name":name,"sources":sources,
            "prepare":True,"acoustic":role in ("joint","acoustic"),"variance":role in ("joint","variance")}
