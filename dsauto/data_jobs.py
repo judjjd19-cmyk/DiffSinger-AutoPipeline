@@ -1,4 +1,4 @@
-"""Journaled native DATA preparation jobs only. No training or inference endpoints."""
+"""Journaled native data preparation jobs, including inference-only audio operations."""
 import time
 from urllib.parse import quote
 import requests
@@ -18,6 +18,12 @@ def job(client,path,endpoint,body):
     if endpoint not in ("/training/dataset/prepare","/training/dataset/build","/separate","/align"):
         raise ValueError("Only data preparation endpoints are supported")
     # Preparation jobs are not covered by upstream run idempotency.
+    if path.exists() and read(path).get("rejected"):
+        # The preceding request was definitively rejected, not accepted and lost.
+        # Retry only on a later explicit advance, retaining its rejection detail.
+        old=read(path)
+        history=path.with_name(path.stem+"-rejected-"+str(time.time_ns())+".json")
+        path.replace(history)
     if path.exists():
         state=read(path)
         if state["request"]!=body or state["endpoint"]!=endpoint:
@@ -30,7 +36,16 @@ def job(client,path,endpoint,body):
         result=get_retry(client,"/jobs/"+quote(state["id"],safe=""))
     else:
         write(path,{"endpoint":endpoint,"request":body})
-        result=client.post(endpoint,body)
+        try:
+            result=client.post(endpoint,body)
+        except requests.HTTPError as exc:
+            # A definite client-side rejection cannot have queued a job. Keep the
+            # response in the journal, but do not poison future submissions.
+            status=exc.response.status_code if exc.response is not None else None
+            if status in (400,401,403,404,405,413,415,422):
+                write(path,{"endpoint":endpoint,"request":body,"rejected":{"http_status":status,"detail":exc.response.text}})
+                return {"status":"rejected","http_status":status,"detail":exc.response.text}
+            raise
         ident=result.get("id")
         if not ident:
             raise RuntimeError("No upstream job ID; submission retained as uncertain")
