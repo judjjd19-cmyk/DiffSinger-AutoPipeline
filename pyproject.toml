@@ -9,8 +9,8 @@ requires-python = ">=3.10"
 dependencies = ["requests>=2.31,<3"]
 
 [project.optional-dependencies]
-llm = ["transformers>=4.48,<5", "torch>=2.4", "accelerate>=1"]
-audio = ["transformers>=4.48,<5", "torch>=2.4", "librosa>=0.10.2,<0.12", "soundfile>=0.12", "numpy>=1.26"]
+llm = ["transformers>=5.2,<6", "torch>=2.4", "accelerate>=1", "bitsandbytes>=0.49,<1"]
+audio = ["transformers>=5.2,<6", "torch>=2.4", "librosa>=0.10.2,<0.12", "soundfile>=0.12", "numpy>=1.26"]
 
 quality = ["s3prl>=0.4.14,<0.5"]
 noise = ["torchmetrics[audio]>=1.4,<2", "onnxruntime>=1.17"]
