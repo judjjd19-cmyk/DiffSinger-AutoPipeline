@@ -13,7 +13,7 @@ UPSTREAM="https://github.com/openvpi/DiffSinger.git"
 CURVES=("energy","breathiness","voicing","tension")
 OPTIONAL=(*CURVES,"note_glide")
 BASE={"acoustic":["ph_seq","ph_dur","f0_seq","f0_timestep"],
-      "variance":["ph_seq","ph_dur","ph_num","note_seq","note_dur","note_slur","f0_seq","f0_timestep"]}
+      "variance":["ph_seq","ph_dur","ph_num","note_seq","note_dur","f0_seq","f0_timestep"]}
 
 def requested(cfg,role):
     raw=cfg.get("workflow",{}).get("optional_labels",{})
