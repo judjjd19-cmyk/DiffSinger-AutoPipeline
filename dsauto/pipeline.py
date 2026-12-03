@@ -127,6 +127,9 @@ def save(root,result):
     return result
 
 def advance(cfg,start=False,refresh=False):
+    root=work(cfg)
+    if not cfg.get("sources"):
+        return save(root,{"status":"needs_data","action":"Register authorized user-supplied recordings in sources; no external audio is collected."})
     c,target=target_config(cfg)
     root=work(c)
     state_path=root/"pipeline_state.json"
@@ -151,6 +154,7 @@ def advance(cfg,start=False,refresh=False):
             return {"status":"blocked_active_refresh","action":"Use a new work_dir to replace the corpus of an active project"}
         state=None
     if not state or state["identity"]!=identity or not state.get("started"):
+        write(state_path,{"identity":identity,"started":False})
         plan(c,False)
         selection=select(c)
         evidence=read(root/"selection_evidence.json")
