@@ -155,14 +155,21 @@ def prepare_labels(cfg,role,native,sources,report_path,data=None):
                               "ds":str(folder/"ds"/(name+".ds")),
                               "source_ds":by_original.get(name.split("-",1)[0]),
                               "source_csv":source_csv.get(name.split("-",1)[0]),"csv":row})
-    if report_path.is_file():
-        previous=read(report_path)
-        if previous.get("status")=="complete" and previous.get("optional")==fields and previous.get("files")==len(tasks) and "unpitched_recordings" in previous and (role!="variance" or "rhythm" in previous) and all(Path(t["ds"]).is_file() for t in tasks):
-            return previous
+    # Reuse existing curves per recording in the worker, not a stale complete
+    # report that could hide a recovered DS file with missing optional curves.
     # Optional extractors run in an isolated import namespace. The basic path
     # needs no additional installation and reuses the native DS outputs.
+    needed=False
+    for task in tasks:
+        path=Path(task["ds"])
+        if path.is_file() and any(x in CURVES for x in fields):
+            try:
+                entries=read(path)
+                needed=needed or any(not valid_curve(entries[0],x) for x in fields if x in CURVES)
+            except (OSError,ValueError,TypeError,IndexError,KeyError):
+                pass
     payload={"role":role,"fields":fields,"tasks":tasks,"report":str(report_path),
-             "upstream":str(upstream(cfg)) if any(x in CURVES for x in fields) else None}
+             "upstream":str(upstream(cfg)) if needed else None}
     if payload["upstream"]:
         request=report_path.with_suffix(".request.json")
         write(request,payload)
