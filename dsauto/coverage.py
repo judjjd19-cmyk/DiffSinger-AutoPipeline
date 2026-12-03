@@ -29,10 +29,11 @@ def phones_for(path):
                 for row in csv.DictReader(f):
                     if row.get("name")==p.stem and row.get("ph_seq"):
                         return Counter(row["ph_seq"].split())
+    result=Counter()
     for row in score_rows(p):
         if row.get("ph_seq"):
-            return Counter(row["ph_seq"].split())
-    return Counter()
+            result.update(row["ph_seq"].split())
+    return result
 
 def score_rows(path):
     p=Path(path)
