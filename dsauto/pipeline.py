@@ -12,8 +12,10 @@ from .readiness import evaluate, prepared_readiness
 from .mvt import Toolkit
 from .optimizer import job, optimize
 from .strategy import strategy, merge_settings
+from .model_policy import apply_expression
+from .vocoder_pipeline import mode as vocoder_mode, advance_vocoder
 
-RUNNING={"preparing","building","optimizing","assembling"}
+RUNNING={"preparing","building","optimizing","assembling","training_vocoder","exporting_vocoder"}
 JOB_ACTIVE={"queued","running"}
 OPT_ACTIVE={"training_trial","resuming_trial","evaluating_trial","training_final",
             "resuming_final","retrying_final","evaluating_final","exporting"}
@@ -188,6 +190,7 @@ def advance(cfg,start=False,refresh=False):
             if unavailable:
                 return save(root,{"status":"blocked_quality_backend","models":unavailable,"quality_errors":quality["errors"],"action":"Install or repair the configured specialist evaluators; do not acquire new audio solely because evaluation failed"})
             item=record_review(c,selection,readiness,roles)
+            readiness=item["readiness"]
             return save(root,{"status":"ready_for_preparation" if readiness["status"]=="ready_for_preparation" else "needs_data",
                               "target_speaker":target,"readiness":readiness,"review_id":item["id"],
                               "goal":item["goal"],"plan":item["plan"],"training_plan":item["training"]})
@@ -201,7 +204,7 @@ def advance(cfg,start=False,refresh=False):
         signatures=item["source_signatures"]
         # Use the exact reviewed corpus, not a new LLM proposal or selection.
         state={"identity":identity,"started":True,"roles":list(roles),"readiness":readiness,
-               "selection":selection,"source_signatures":signatures,"approval_id":item["id"],
+               "selection":selection,"source_signatures":signatures,"approval_id":item["id"],"approved_training":item["training"],
                "snapshot":digest({"identity":identity,"signatures":signatures,"approval_id":item["id"]})}
         write(state_path,state)
     elif not start:
@@ -304,6 +307,14 @@ def advance(cfg,start=False,refresh=False):
             write(config_path,native)
         prepared[role]["config"]=str(config_path)
     # Both roles must pass their preparation gate before training starts.
+    if vocoder_mode(c)=="train":
+        approved=state.get("approved_training",{}).get("vocoder_review")
+        if not approved or approved.get("status")!="ready":
+            return done("blocked_vocoder",reason="The independent vocoder corpus and license require an approved review")
+        v=advance_vocoder(client,approved,job_root/"vocoder")
+        result["training"]["vocoder"]=v
+        if v["status"]!="completed":
+            return done(v["status"],model="vocoder")
     for model_role in ("acoustic","variance"):
         role="joint" if "joint" in roles else model_role
         native=read(prepared[role]["config"])
@@ -319,6 +330,12 @@ def advance(cfg,start=False,refresh=False):
             for k in ("datasets","dictionaries","data_report","phonemizer_profiles","dataset_review","prepare_only","finetune"):
                 overrides.pop(k,None)
             native.update(overrides)
+            native=apply_expression(c,model_role,native)
+            if model_role=="acoustic" and result["training"].get("vocoder",{}).get("status")=="completed":
+                # The native export retains its generator checkpoint alongside the ONNX.
+                ckpt=Path(result["training"]["vocoder"]["folder"])/"model.ckpt"
+                if ckpt.is_file():
+                    native["assets"]={**native.get("assets",{}),"vocoder":str(ckpt)}
             native.setdefault("preset",{})["goal"]="full"
             spec={"kind":"diffsinger_"+model_role,"device":policy["hardware"]["device"] if policy else w.get("device","auto"),
                   "config":native}
@@ -360,7 +377,9 @@ def assemble_exports(c,root,job_root,result,client):
           "licenses":sorted({s["license_evidence"] for s in c["sources"] if s.get("license_evidence")}),
           "overwrite":False}
     # A compatible pretrained/custom vocoder is used; independent training stays optional.
-    if c.get("pipeline",{}).get("vocoder_export"):
+    if result["training"].get("vocoder",{}).get("status")=="completed":
+        bank["vocoder"]=result["training"]["vocoder"]["folder"]
+    elif c.get("pipeline",{}).get("vocoder_export"):
         bank["vocoder"]=c["pipeline"]["vocoder_export"]
     assembly_journal=job_root/"assembly.json"
     if assembly_journal.exists():
