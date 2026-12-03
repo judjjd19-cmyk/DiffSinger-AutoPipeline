@@ -67,21 +67,30 @@ def validate_spec(spec):
     if not datasets or any(not d.get("test_prefixes") for d in datasets):
         raise ValueError("Every dataset needs frozen recording-disjoint test_prefixes")
 
-def corpus_signature(spec):
+def corpus_signature(spec,cache_path):
     # Freeze actual prepared corpus bytes and dictionaries once per invocation.
     # Check on subsequent invocations before reusing trials or training.
     files=[]
+    cached=read(cache_path) if cache_path.exists() else {}
+    fresh={}
+    def add(path):
+        p=Path(path).resolve(); st=p.stat(); name=str(p)
+        stamp=[st.st_size,st.st_mtime_ns,st.st_ctime_ns]
+        old=cached.get(name,{})
+        h=old["hash"] if old.get("stamp")==stamp else file_hash(p)
+        fresh[name]={"stamp":stamp,"hash":h};files.append((name,h))
     for d in spec["config"]["datasets"]:
         root=Path(d["raw_data_dir"]).resolve()
         if not root.is_dir(): raise ValueError("Missing prepared dataset "+str(root))
         for p in sorted(root.rglob("*")):
             if p.is_file() and p.suffix.lower() in (".wav",".flac",".csv",".lab",".ds",".txt",".json",".textgrid"):
-                files.append((str(p.resolve()),file_hash(p)))
+                add(p)
     for p in spec["config"].get("dictionaries",{}).values():
         p=Path(p).resolve()
         if not p.is_file(): raise ValueError("Missing dictionary "+str(p))
-        files.append((str(p),file_hash(p)))
+        add(p)
     if not files: raise ValueError("Empty corpus")
+    if fresh!=cached: write(cache_path,fresh)
     return digest(files)
 
 def variance_case(opts,overlay):
@@ -182,12 +191,17 @@ def optimize(cfg,start=False):
     base=copy.deepcopy(spec)
     base["config"].setdefault("preset",{})["goal"]="full"
     base["config"].get("overrides",{}).pop("lr",None)
+    if base.get("device","auto")!="cpu":
+        resources=base["config"].setdefault("resources",{})
+        resources.setdefault("auto_batch",True)
+        resources.setdefault("oom_retries",3)
+        resources.setdefault("memory_fraction",0.7)
     resolved=client.post("/training/overlay",base)["overlay"]
     steps=int(opts.get("trial_steps",2000));budget=int(opts.get("trial_budget",10))
     if not 10<=steps<=100000: raise ValueError("Invalid trial_steps")
     points=propose(resolved,steps,budget,int(opts.get("seed",42)))
     case=variance_case(opts,resolved) if spec["kind"]=="diffsinger_variance" else None
-    signature=corpus_signature(spec)
+    signature=corpus_signature(spec,root/"corpus-hashes.json")
     identity=digest({"version":2,"spec":spec,"corpus":signature,"resolved":resolved,"steps":steps,"points":points,"case":case,
                      "final_steps":opts.get("final_steps"),"export":opts.get("export",True)})
     folder=root/"optimization"/identity
@@ -219,7 +233,7 @@ def optimize(cfg,start=False):
         if state!="done":
             row["failure_kind"]=failure(run);continue
         val=run.get("val_loss")
-        if run.get("step")!=steps or not isinstance(val,(int,float)) or not math.isfinite(val):
+        if run.get("step")!=steps or run.get("val_step")!=steps or not isinstance(val,(int,float)) or not math.isfinite(val):
             row["status"]="incomparable";continue
         cache=folder/("trial-"+str(i)+"-metrics.json")
         if cache.exists():
@@ -273,9 +287,32 @@ def optimize(cfg,start=False):
         if state=="done":
             if not isinstance(run.get("val_loss"),(float,int)) or not math.isfinite(run["val_loss"]):
                 return finish("blocked_final_nonfinite_loss")
-            if not opts.get("export",True): return finish("trained")
             step=run.get("best_val_step") or run.get("step")
             if type(step) is not int or step<=0: return finish("blocked_no_export_checkpoint")
+            eval_path=folder/("final-"+str(attempt)+"-evaluation.json")
+            if eval_path.exists():
+                result["final_evaluation"]=read(eval_path)
+            else:
+                try:
+                    if spec["kind"]=="diffsinger_acoustic":
+                        measured,refs=acoustic_metrics(run,step)
+                        if refs!=ranked[0].get("references"):
+                            return finish("blocked_final_holdout_mismatch")
+                        result["final_evaluation"]={"metrics":measured,"references":refs,"step":step}
+                    elif case:
+                        body={"ds":case["input"],"step":step,"seed":int(opts.get("seed",42)),"predict":case["heads"],"spk":case["speaker"],"lang":case["language"]}
+                        render=job(client,folder/("final-"+str(attempt)+"-render.json"),"/training/runs/"+quote(run["id"],safe="")+"/render",body)
+                        if render["status"] in ("queued","running"): return finish("evaluating_final",job=render)
+                        if render["status"]!="done": return finish("blocked_final_evaluation",job=render)
+                        outputs=[p for p in render.get("result",{}).get("files",[]) if str(p).lower().endswith(".ds")]
+                        if len(outputs)!=1: raise ValueError("Expected one predicted DS output")
+                        result["final_evaluation"]={"metrics":evaluate_variance(case["reference"],outputs[0],case["heads"]),"step":step}
+                    else:
+                        result["final_evaluation"]={"metrics":{"val_loss":run.get("best_val_loss") or run["val_loss"]},"step":step,"scope":"native_loss_only"}
+                    write(eval_path,result["final_evaluation"])
+                except (ValueError,OSError,KeyError) as exc:
+                    return finish("blocked_final_evaluation",reason=str(exc))
+            if not opts.get("export",True): return finish("trained")
             export=job(client,folder/("final-"+str(attempt)+"-export.json"),
                        "/training/runs/"+quote(run["id"],safe="")+"/export",{"step":step})
             if export["status"] in ("queued","running"): return finish("exporting",export=export)
