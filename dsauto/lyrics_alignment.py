@@ -31,7 +31,7 @@ def align_source(cfg,client,source,root):
     if not items:
         return source,None
     root.mkdir(parents=True,exist_ok=True)
-    body={"input":{"items":items},"model":model,"language":source["language"],
+    body={"input":{"items":items},"model":model,"language":source["language"],"extra_languages":source.get("extra_languages",[]),
           "transcribe":None,"output":{"formats":["textgrid"],"dir":str(root/"labels"),
                                       "layout":"flat","return_labels":False}}
     response=job(client,root/"align.json","/align",body)
