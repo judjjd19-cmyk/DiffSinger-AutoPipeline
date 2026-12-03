@@ -16,7 +16,14 @@ def gaps(cfg):
                 needs.append({"role":role,**g})
     queries = list(dict.fromkeys(
         f"{g['language']} {g['description']} singing voice dataset" for g in needs))
-    result = {"needs":needs,"queries":queries,"analysis_error_count":len(report["analysis_errors"]),
+    production_path=root/"data_pipeline_report.json"
+    production=read(production_path) if production_path.exists() else {}
+    # Report missing data after actual extraction, not just provisional CLAP quotas.
+    blockers=[{"role":role,**b} for role,entry in production.get("prepared",{}).items() for b in entry.get("blockers",[])]
+    labels=production.get("labels",{})
+    result = {"needs":needs,"prepared_blockers":blockers,"missing_labels":labels.get("missing",[]),
+              "production_status":production.get("status"),"production_error":production.get("reason"),
+              "queries":queries,"analysis_error_count":len(report["analysis_errors"]),
               "note":"Coverage is provisional recording-duration allocation, not verified technique coverage or model quality."}
     write(root/"gaps.json",result)
     return result
