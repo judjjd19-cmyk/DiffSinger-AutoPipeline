@@ -124,5 +124,5 @@ def prepared_readiness(cfg,result):
         rare={p:counts[lang][p] for p in inventory if 0<counts.get(lang,{}).get(p,0)<20}
         if missing: blockers.append({"code":"dictionary_phone_missing","language":lang,"phones":missing,"action":"Add words/syllables containing these phones or correct the intended dictionary"})
         if rare: warnings.append({"code":"rare_dictionary_phone","language":lang,"counts":rare,"action":"Official MakeDiffSinger recommends adding recordings for very rare phonemes (e.g. <20 occurrences)"})
-    return {"status":"needs_data" if blockers else "ready_for_trial","blockers":blockers,"warnings":warnings,
+    return {"status":"needs_data" if blockers else "ready_for_dataset","blockers":blockers,"warnings":warnings,
             "seconds":result.get("seconds"),"files":result.get("files"),"phonemes":phones}
