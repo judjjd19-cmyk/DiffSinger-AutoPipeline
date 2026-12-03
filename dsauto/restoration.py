@@ -18,7 +18,7 @@ def separation(client,src,out,model,stem,sr):
     body={"input":{"items":[{"path":str(src),"name":out.stem}]},"model":model,
           "stems":[stem] if stem=="vocals" else None,"output_format":"wav","output_dir":str(out.parent/"stems"),"sample_rate":sr}
     journal=out.with_suffix(".job.json")
-    response=job(client,journal,"/separate",body)
+    response=job(client,journal,"/separate",body,retry_item_errors=True)
     while response["status"] in ("queued","running"):
         time.sleep(5)
         response=job(client,journal,"/separate",body)
@@ -89,19 +89,21 @@ def process(cfg,records):
                     write(meta,item)
                 history.append(item)
                 current=dest
-            info=sf.info(current)
-            # Separation is not proof of native bandwidth or isolated lead identity.
-            # Avoid silently promoting upsampled recordings to native high-rate data.
-            derivative={**rec,"id":file_hash(current),"path":str(current),"original_id":rec["id"],
-                        "original_path":str(original),"original_sample_rate":initial.samplerate,
-                        "clean_vocal":rec["clean_vocal"] or "separate" in actions,
-                        "restoration_history":history,
-                        "lyrics_source":str(original),
-                        "label_source":str(original) if "separate" not in actions and abs(info.duration-initial.duration)<=.02 else None}
-            result.append(derivative)
         except Exception as exc:
             errors.append({"id":rec["id"],"path":rec["path"],"stage":"restoration","error":str(exc)})
-            # Preserve already usable clean originals; mixed failures remain ineligible.
+        if history:
+            # Retain successful earlier operations even if a later optional repair
+            # fails. Do not reintroduce the original mixed recording.
+            info=sf.info(current)
+            completed=[item["action"] for item in history]
+            derivative={**rec,"id":file_hash(current),"path":str(current),"original_id":rec["id"],
+                        "original_path":str(original),"original_sample_rate":initial.samplerate,
+                        "clean_vocal":rec["clean_vocal"] or "separate" in completed,
+                        "restoration_history":history,
+                        "lyrics_source":str(original),
+                        "label_source":str(original) if "separate" not in completed and abs(info.duration-initial.duration)<=.02 else None}
+            result.append(derivative)
+        else:
             result.append(rec)
     write(work(cfg)/"restoration_report.json",{"errors":errors,"restored":[{"id":r["id"],"original_id":r["original_id"],"history":r["restoration_history"]} for r in result if "original_id" in r]})
     # Avoid identical derivative files being allocated twice after restoration.
