@@ -170,6 +170,9 @@ def advance(cfg,start=False,refresh=False):
     if not state or state["identity"]!=identity or not state.get("started"):
         from .conversation import record_review, approved_review
         if not start:
+            # A fresh review invalidates prior approval even if an evaluator fails.
+            (root/"approval.json").unlink(missing_ok=True)
+            (root/"review.json").unlink(missing_ok=True)
             write(state_path,{"identity":identity,"started":False})
             plan(c,False)
             selection=select(c)
@@ -193,6 +196,7 @@ def advance(cfg,start=False,refresh=False):
         except (ValueError,FileNotFoundError) as exc:
             return {"status":"awaiting_approval","reason":str(exc),"action":"Review, then explicitly approve the review_id before starting"}
         selection=item["selection"]
+        write(root/"selection.json",selection)
         readiness=item["readiness"]
         signatures=item["source_signatures"]
         # Use the exact reviewed corpus, not a new LLM proposal or selection.
