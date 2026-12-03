@@ -11,7 +11,7 @@ def allocate(records,groups,exclusions,role,settings):
             and r["rms"]>float(settings.get("min_rms",0.0001))
             and r["near_clip_fraction"]<=float(settings.get("max_clip_fraction",0.03))]
     if role == "vocoder":
-        pool = [r for r in pool if r["clean_vocal"]]
+        pool = [r for r in pool if r["clean_vocal"] and Path(r["path"]).suffix.lower() in (".wav",".flac")]
     targets = {g["id"]:g["target_seconds"] for g in groups}
     totals = dict.fromkeys(targets,0.0)
     used = set()
@@ -77,7 +77,7 @@ def stage(cfg,role,picked,records):
         csvs = [p.parent/"transcriptions.csv",p.parent.parent/"transcriptions.csv"]
         csvs = list(dict.fromkeys(s for s in csvs if s.is_file()))
         selected.append((r,sidecars,csvs))
-    key = digest([{"id":r["id"],"speaker":r["speaker"],"language":r["language"],"clean":r["clean_vocal"],
+    key = digest([{"id":r["id"],"speaker":r["speaker"],"language":r["language"],"clean":r["clean_vocal"],"license":r["license_evidence"],
                    "sidecars":[(str(s),file_hash(s)) for s in sidecars+csvs]} for r,sidecars,csvs in selected])
     root = root/key
     manifest = root/"manifest.json"
@@ -88,9 +88,9 @@ def stage(cfg,role,picked,records):
     groups = {}
     for r,sidecars,csvs in selected:
         p = Path(r["path"])
-        group = digest([r["speaker"],r["language"],r["source"],r["clean_vocal"]])[:20]
+        group = digest([r["speaker"],r["language"],r["source"],r["clean_vocal"],r["license_evidence"]])[:20]
         folder = root/group
-        entry = groups.setdefault(group,{"folder":folder,"speaker":r["speaker"],"language":r["language"],"csv":[],"clean":r["clean_vocal"]})
+        entry = groups.setdefault(group,{"folder":folder,"speaker":r["speaker"],"language":r["language"],"csv":[],"clean":r["clean_vocal"],"license":r["license_evidence"]})
         new_name = r["id"]
         # Keep original audio format; upstream handles conversion.
         dest = folder/(new_name+p.suffix.lower())
@@ -119,7 +119,10 @@ def stage(cfg,role,picked,records):
             with (entry["folder"]/"transcriptions.csv").open("w",encoding="utf-8",newline="") as f:
                 w = csv.DictWriter(f,fieldnames=fields)
                 w.writeheader();w.writerows(rows)
-        sources.append({"folder":str(entry["folder"]),"speaker":entry["speaker"],"language":entry["language"],"role":"main"})
+        source = {"folder":str(entry["folder"]),"speaker":entry["speaker"],"language":entry["language"],"role":"main"}
+        if role == "vocoder":
+            source = {"folder":source["folder"],"speaker":source["speaker"],"license":entry["license"]}
+        sources.append(source)
     write(manifest,sources)
     return sources
 
@@ -130,7 +133,6 @@ def select(cfg):
     for role in ("joint","acoustic","variance","vocoder"):
         picked,coverage = allocate(records,plan["groups"],plan["exclusions"],role,cfg.get("selection",{}))
         report["roles"][role] = {"selected":picked,"coverage":coverage}
-        if role!="vocoder":
-            report["workflow_sources"][role] = stage(cfg,role,picked,records)
+        report["workflow_sources"][role] = stage(cfg,role,picked,records)
     write(work(cfg)/"selection.json",report)
     return report
