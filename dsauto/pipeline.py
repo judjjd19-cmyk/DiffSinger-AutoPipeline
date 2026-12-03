@@ -423,6 +423,12 @@ def advance(cfg,start=False,refresh=False):
         write(job_root/"datasets"/role/"label-report.json",labels)
         if labels["status"]!="complete":
             return done("needs_data_after_preparation",role=role,labels=labels,partial_output=str(job_root/"datasets"))
+        prepared[role]["pitched_files"]=labels["pitched_recordings"]
+        prepared[role]["pitched_seconds"]=labels["pitched_seconds"]
+        if not labels["pitched_recordings"]:
+            return done("needs_data_after_preparation",role=role,labels=labels,
+                        reason="No voiced F0 usable by the native DiffSinger binarizer; raw recordings retained",
+                        partial_output=str(job_root/"datasets"))
     # Deliver only finished dataset directories and relative metadata.
     output=job_root/"datasets"
     manifest={"format":"dsauto-data-v1","goal":c["goal"],"languages":c["languages"],"roles":{}}
@@ -445,7 +451,7 @@ def advance(cfg,start=False,refresh=False):
         # Native data report contains absolute source-machine paths; preserve the raw
         # report and add a portable dataset index alongside the final metadata.
         write(output/role/"data-index.json",{"datasets":data_config["datasets"],"dictionaries":data_config["dictionaries"],"files":entry["files"],"seconds":entry["seconds"],"phonemes":entry["phonemes"]})
-        manifest["roles"][role]={"folder":role,"config":role+"/dataset-config.json","files":entry["files"],"seconds":entry["seconds"],"labels":entry["labels"]["optional"]}
+        manifest["roles"][role]={"folder":role,"config":role+"/dataset-config.json","files":entry["files"],"seconds":entry["seconds"],"pitched_files":entry["pitched_files"],"pitched_seconds":entry["pitched_seconds"],"labels":entry["labels"]["optional"]}
     manifest["restored_sources"]=selection.get("restored_sources",[])
     write(output/"manifest.json",manifest)
     return done("completed",output=str(output),manifest=manifest)
