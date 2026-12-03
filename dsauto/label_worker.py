@@ -58,7 +58,7 @@ def process(payload):
         sys.path.insert(0,payload["upstream"])
     report={"role":role,"required":BASE[role],"optional":fields,
             "source_revision":REVISION,"files":0,"complete":0,"missing":[],
-            "extracted":{},"reused":{},"rhythm":[],"unpitched_recordings":[]}
+            "extracted":{},"reused":{},"rhythm":[],"unpitched_recordings":[],"pitched_recordings":0}
     csv_updates={}
     for task in payload["tasks"]:
         path=Path(task["ds"])
@@ -74,6 +74,7 @@ def process(payload):
             missing=[f for f in BASE[role] if not str(row.get(f,"")).strip()]
             if not task["audio"]:
                 missing.append("waveform")
+            pitched=False
             if "f0_seq" not in missing and "f0_timestep" not in missing:
                 f0=numeric(row["f0_seq"]);dt=float(row["f0_timestep"])
                 if not f0 or any(not math.isfinite(v) or v<0 for v in f0) or not math.isfinite(dt) or dt<=0:
@@ -82,6 +83,8 @@ def process(payload):
                     # Keep genuine unvoiced data without inventing notes. Both
                     # pinned DiffSinger binarizers skip all-unvoiced recordings.
                     report["unpitched_recordings"].append(task["name"])
+                else:
+                    pitched=True
             if role=="variance":
                 # Native DS may synthesize ph_num fallback, so require the actual
                 # CSV grouping and note fields rather than silently using fallback.
@@ -135,6 +138,7 @@ def process(payload):
                     "note_seconds":voiced,
                     "note_events_per_second":sum(n.lower() not in ("rest","r","sp","ap") for n in notes)/max(total,1e-9)})
             report["complete"]+=1
+            report["pitched_recordings"]+=int(pitched)
         except (OSError,ValueError,KeyError,TypeError) as exc:
             report["missing"].append({"file":task["name"],"reason":str(exc)})
     for table,updates in csv_updates.items():
@@ -150,7 +154,7 @@ def process(payload):
             writer=csv.DictWriter(f,fieldnames=columns);writer.writeheader();writer.writerows(rows)
         tmp.replace(table)
     report["pitch_compatibility_note"]="Both official binarizers skip fully unvoiced recordings; retained unpitched raw data is not counted as usable pitched data."
-    report["pitched_recordings"]=report["files"]-len(report["unpitched_recordings"])
+    report["missing_recordings"]=report["files"]-report["complete"]
     report["status"]="complete" if report["complete"]==report["files"] and report["files"] else "missing_labels"
     write(payload["report"],report)
     return report
