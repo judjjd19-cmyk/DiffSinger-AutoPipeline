@@ -50,7 +50,9 @@ def score_rows(path):
     for table in (p.parent/"transcriptions.csv",p.parent.parent/"transcriptions.csv"):
         if table.is_file():
             with table.open(encoding="utf-8-sig",newline="") as f:
-                return [r for r in csv.DictReader(f) if r.get("name")==p.stem]
+                rows=[r for r in csv.DictReader(f) if r.get("name")==p.stem]
+                if rows:
+                    return rows
     return []
 
 def score_features(rec,phones):
@@ -80,7 +82,12 @@ def features(rec):
     prefix=rec["language"]+":"
     source=rec.get("label_source",rec.get("path"))
     phones=phones_for(source) if source else {}
-    out={prefix+"phone:"+p:float(n) for p,n in phones.items() if p not in ("sil","pau","<PAD>")}
+    out={}
+    for p,n in phones.items():
+        lang,symbol=p.split("/",1) if "/" in p else (rec["language"],p)
+        if symbol not in ("sil","pau","<PAD>"):
+            key=lang+":phone:"+symbol
+            out[key]=out.get(key,0)+float(n)
     # Percentile range is NOT measured occupancy of every note within it.
     for key in ("pitch_hz_p10","pitch_hz_p90"):
         hz=rec.get(key)
@@ -106,7 +113,9 @@ def inventory(records,requested=None):
 
 def gain(rec,counts,targets):
     values=rec.get("coverage_features",{})
-    remaining=[(k,t) for k,t in targets.items() if k.startswith(rec["language"]+":") and counts.get(k,0)<t]
+    languages={rec["language"],*rec.get("extra_languages",[])}
+    languages.update(k.split(":",1)[0] for k in values if ":phone:" in k)
+    remaining=[(k,t) for k,t in targets.items() if k.split(":",1)[0] in languages and counts.get(k,0)<t]
     if not remaining:
         return 0.0
     # Diminishing returns, normalized by uncovered feature count.
