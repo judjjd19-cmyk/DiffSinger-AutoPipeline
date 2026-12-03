@@ -11,7 +11,10 @@ class Toolkit:
         self.headers = {"Authorization":"Bearer "+key} if key else {}
     def request(self, method, path, body=None, headers=None):
         r = requests.request(method,self.url+path,json=body,headers={**self.headers,**(headers or {})},timeout=60)
-        r.raise_for_status()
+        try:
+            r.raise_for_status()
+        except requests.HTTPError as exc:
+            raise requests.HTTPError(str(exc)+"; "+r.text[:2000],response=r,request=r.request) from exc
         return r.json()
     def get(self,path):
         return self.request("GET",path)
