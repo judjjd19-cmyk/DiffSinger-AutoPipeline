@@ -39,6 +39,9 @@ def scan(cfg):
                 if old.get("extra_languages",[])!=extra:
                     raise ValueError("Conflicting language-mixing declaration for "+str(p))
                 old["roles"] = sorted(set(old["roles"]) & set(roles))
+                # A duplicate declaration cannot upgrade a mixed source to clean.
+                old["clean_vocal"]=old["clean_vocal"] and src.get("clean_vocal") is True
+                old["restoration"]=sorted(set(old["restoration"]) | set(src.get("restoration",[])))
                 continue
             seen[h] = {"id":h,"path":str(p),"source":str(folder),"speaker":src["speaker"],
                        "language":src["language"],"extra_languages":extra,"roles":sorted(set(roles)),
