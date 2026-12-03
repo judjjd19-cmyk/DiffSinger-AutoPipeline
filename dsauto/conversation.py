@@ -143,17 +143,32 @@ def chat(base,message):
 def record_review(cfg,selection,readiness,roles):
     from .pipeline import source_signature
     from .strategy import strategy
+    from .vocoder_pipeline import mode, review as review_vocoder
+    from .model_policy import expression_heads
+    from .mvt import Toolkit
     root=work(cfg)
     plan=current_plan(cfg)
     training={"optimization":{"trial_budget":10,"trial_steps":2000,"final_steps":None,**cfg.get("optimization",{})},
               "workflow":cfg.get("workflow",{}),"strategy_policy":cfg.get("strategy",{}),
-              "vocoder":"provided export" if cfg.get("pipeline",{}).get("vocoder_export") else "compatible pretrained vocoder"}
+              "vocoder":mode(cfg),"expression_heads":expression_heads(cfg)}
+    readiness=copy.deepcopy(readiness)
+    signature_roles=list(roles)
+    if mode(cfg)=="train":
+        signature_roles.append("vocoder")
+        try:
+            v=review_vocoder(cfg,Toolkit(cfg),selection["workflow_sources"]["vocoder"],root/"review-vocoder")
+        except (ValueError,FileNotFoundError) as exc:
+            v={"status":"blocked","reason":str(exc)}
+        training["vocoder_review"]=v
+        if v["status"]!="ready":
+            readiness["status"]="needs_data" if v["status"]=="needs_data" else "blocked_vocoder_configuration"
+            readiness["vocoder_issue"]=v
     if readiness["status"]=="ready_for_preparation" and cfg.get("strategy",{}).get("enabled",True):
         training["recommendations"]={r:copy.deepcopy(strategy(cfg,r)) for r in roles}
         for recommendation in training["recommendations"].values():
             recommendation["settings"]["preset"]["goal"]="full"
     training["schedule_note"]="Native full preset when final_steps is null; trial steps and final cap are applied by the optimizer. Explicit workflow overrides take precedence."
-    signatures={r:source_signature(selection["workflow_sources"][r]) for r in roles}
+    signatures={r:source_signature(selection["workflow_sources"][r]) for r in signature_roles}
     item={"config_key":digest(cfg),"plan_key":plan["key"],"plan":plan,"selection":selection,
           "readiness":readiness,"source_signatures":signatures,"training":training,"goal":fields(cfg)}
     item["id"]=digest(item)
