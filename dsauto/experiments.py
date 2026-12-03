@@ -65,9 +65,12 @@ def assess(run,step):
                 item=item.get("path")
             if not isinstance(item,str):
                 continue
-            m=re.search(r"(gt|diff)_(\d+)\.wav$",Path(item).name)
+            p=Path(item)
+            if not p.is_absolute():
+                p=Path(run["dir"])/p
+            m=re.search(r"(gt|diff)_(\d+)\.wav$",p.name)
             if m:
-                pairs.setdefault(m.group(2),{})[m.group(1)]=item
+                pairs.setdefault(m.group(2),{})[m.group(1)]=str(p)
     metrics=[]
     for ident,p in sorted(pairs.items()):
         if "gt" not in p or "diff" not in p:
