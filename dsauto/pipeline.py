@@ -202,6 +202,16 @@ def advance(cfg,start=False,refresh=False):
     def done(status,**extra):
         result.update(status=status,**extra)
         return save(root,result)
+    prior=read(root/"pipeline_report.json") if (root/"pipeline_report.json").exists() else {}
+    if prior.get("status") in ("blocked_component_compatibility","assembling","blocked_assembly","blocked_bank_lint","completed"):
+        exports=prior.get("training",{})
+        if all(exports.get(k,{}).get("status")=="completed" for k in ("acoustic","variance")):
+            folders=[exports[k].get("export",{}).get("result",{}).get("out_dir") for k in ("acoustic","variance")]
+            if all(p and Path(p).resolve().is_relative_to(job_root.resolve()) for p in folders):
+                if prior["status"]=="completed":
+                    return prior
+                return assemble_exports(c,root,job_root,
+                    {**result,"prepared":prior.get("prepared",{}),"training":exports},client)
     for role in roles:
         sources=selection["workflow_sources"][role]
         role_root=job_root/role
@@ -317,6 +327,13 @@ def advance(cfg,start=False,refresh=False):
             return done("optimizing",model=model_role,optimizer_status=report["status"])
         if report["status"]!="completed":
             return done("blocked_training",model=model_role,optimizer_status=report["status"])
+    return assemble_exports(c,root,job_root,result,client)
+
+
+def assemble_exports(c,root,job_root,result,client):
+    def done(status,**extra):
+        result.update(status=status,**extra)
+        return save(root,result)
     try:
         ac=export_folder(result["training"]["acoustic"])
         va=export_folder(result["training"]["variance"])
