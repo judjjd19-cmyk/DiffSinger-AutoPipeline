@@ -138,9 +138,10 @@ def acoustic_metrics(run,steps):
     data=assess(run,steps)
     if not data: raise ValueError("No native gt/diff validation WAV pairs at comparison step")
     mean=lambda k:sum(x[k] for x in data)/len(data)
-    pitch=[x["pitch_cents_mae"] for x in data if x["pitch_cents_mae"] is not None]
-    if any(x["reference_voiced_frames"]>0 and x["matched_voiced_frames"]==0 for x in data):
-        raise ValueError("No voiced overlap for a voiced reference")
+    # Silence or poor pitch in a generated sample is a poor result, not an API
+    # failure. Use the existing one-octave engineering penalty for missing overlap.
+    pitch=[x["pitch_cents_mae"] if x["pitch_cents_mae"] is not None else 1200.0
+           for x in data if x["reference_voiced_frames"]>0]
     metrics={"mel_db":mean("mel_db_mae"),"voicing":mean("voicing_error"),"length":mean("duration_error"),
              "clipping":mean("generated_clip_fraction")}
     if pitch: metrics["pitch_cents"]=sum(pitch)/len(pitch)
