@@ -185,11 +185,12 @@ def stage(cfg,role,picked,records):
         for suffix,side in by_suffix.items():
             target=folder/(new_name+(".TextGrid" if suffix==".textgrid" else suffix))
             copy_checked(side,target)
+        from .coverage import timed_row
         matched = []
         for cs in csvs:
             with cs.open(encoding="utf-8-sig",newline="") as f:
                 for row in csv.DictReader(f):
-                    if row.get("name")==label_source.stem:
+                    if row.get("name")==label_source.stem and timed_row(row):
                         matched.append({**row,"name":new_name})
         if matched:
             if any(x!=matched[0] for x in matched):
