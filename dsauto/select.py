@@ -13,7 +13,7 @@ def signal_rms(r):
 def signal_clipping(r):
     return r.get("quality",{}).get("native_clip_fraction",r.get("near_clip_fraction",0))
 
-def allocate(records,groups,exclusions,role,settings):
+def eligible_pool(records,role,settings):
     required = {"acoustic","variance"} if role == "joint" else {role}
     # Signal filters reject clear unusable recordings only. No invented MOS.
     pool = [r for r in records if required <= set(r["roles"]) and r["seconds"]>0
@@ -25,6 +25,10 @@ def allocate(records,groups,exclusions,role,settings):
             and not r.get("quality",{}).get("exclusion_reasons")]
     if role == "vocoder":
         pool = [r for r in pool if r["clean_vocal"] and Path(r["path"]).suffix.lower() in (".wav",".flac")]
+    return pool
+
+def allocate(records,groups,exclusions,role,settings):
+    pool=eligible_pool(records,role,settings)
     if role=="vocoder":
         # Vocoders learn waveform reconstruction, not language or lyric categories.
         available, targets = inventory(pool)
@@ -135,6 +139,10 @@ def stage(cfg,role,picked,records):
         p=Path(label_source) if label_source else None
         lyrics=Path(r.get("lyrics_source",r["path"])).with_suffix(".txt")
         sidecars=[lyrics] if lyrics.is_file() else []
+        if p is None and sidecars:
+            from .coverage import interval_phones
+            if interval_phones(lyrics):
+                sidecars=[]  # An invalidated timing track is not trusted plain lyrics.
         if p is not None:
             sidecars += [p.with_suffix(ext) for ext in (".lab",".TextGrid",".textgrid",".ds",".json")]
             sidecars += [base/d/p.with_suffix(ext).name for base in (p.parent,p.parent.parent) for d,ext in (("htk",".lab"),("textgrid",".TextGrid"),("ds",".ds"),("labels",".json"))]
@@ -211,8 +219,7 @@ def select(cfg):
         settings["min_recordings_per_language"]=cfg.get("readiness",{}).get("min_recordings_per_language",4)
         role_rows=role_records(records,role,settings)
         picked,coverage = allocate(role_rows,groups_for(cfg,plan,role),plan["exclusions"],role,settings)
-        required = {"acoustic","variance"} if role == "joint" else {role}
-        eligible = [r for r in role_rows if required <= set(r["roles"]) and not r.get("quality",{}).get("exclusion_reasons") and (role != "vocoder" or r["clean_vocal"])]
+        eligible=eligible_pool(role_rows,role,settings)
         avail, ft = inventory(eligible,None if role=="vocoder" else settings.get("target_phones"))
         report["roles"][role] = {"selected":picked,"coverage":coverage,"measured_coverage":summary(role_rows,picked,ft,avail),"policy":{k:settings[k] for k in ("coverage_weight","quality_weight","technique_weight","speaker_weight","pitch_weight")}}
         report["workflow_sources"][role] = stage(cfg,role,picked,records)
