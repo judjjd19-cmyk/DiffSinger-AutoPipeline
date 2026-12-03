@@ -91,7 +91,7 @@ def effective_config(cfg):
 def active(cfg):
     path=work(cfg)/"data_pipeline_state.json"
     report=work(cfg)/"data_pipeline_report.json"
-    return path.exists() and read(path).get("started",False) and (not report.exists() or read(report).get("status") not in ("completed","needs_data_after_preparation","blocked_split","blocked_label_extraction","blocked_audio_sr","blocked_lyrics_alignment"))
+    return path.exists() and read(path).get("started",False) and (not report.exists() or read(report).get("status") not in ("completed","needs_data_after_preparation","blocked_split","blocked_label_extraction","blocked_audio_sr","blocked_lyrics_alignment","blocked_preparation_model","blocked_preparation","blocked_empty_preparation","blocked_build","blocked_changed_sources"))
 
 def summary(cfg):
     path=work(cfg)/"review.json"
