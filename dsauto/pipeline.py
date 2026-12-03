@@ -295,6 +295,7 @@ def advance(cfg,start=False,refresh=False):
             prepared[role]={"files":data["files"],"seconds":data["seconds"],"folder":str(out),"restored_files":data.get("restored_files",0)}
             continue
         ready_sources=[]
+        used_profiles={}
         for index,src in enumerate(sources):
             from .lyrics_alignment import align_source
             src,alignment=align_source(c,client,src,role_root/("lyrics-"+str(index)))
@@ -349,12 +350,13 @@ def advance(cfg,start=False,refresh=False):
             res=response.get("result",{})
             if not res.get("count"):
                 return done("blocked_empty_preparation",role=role,source=index,job=response)
+            used_profiles.update(res.get("phonemizer_profiles",body.get("phonemizer_profiles",{})))
             ready_sources.append({"folder":res["out_dir"],"speaker":src["speaker"],"language":src["language"],
                                   "role":src["role"],"license":src.get("license","")})
         w=c.get("workflow",{})
         body={"sources":ready_sources,"out_dir":str(job_root/"datasets"/role),
               "dictionaries":w.get("dictionaries",{}),"extra_phonemes":w.get("extra_phonemes",[]),
-              "phonemizer_profiles":phonemizer_profiles(c),"validation_files":3}
+              "phonemizer_profiles":used_profiles,"validation_files":3}
         response=job(client,role_root/"build.json","/training/dataset/build",body)
         if response["status"] in JOB_ACTIVE:
             return done("building",role=role,job=response)
