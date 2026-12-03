@@ -7,8 +7,12 @@
   "work_dir": "work",
   "llm": {
     "backend": "transformers",
-    "model": "Qwen/Qwen2.5-3B-Instruct",
-    "device": "auto"
+    "model": "Qwen/Qwen3.5-9B",
+    "quantization": "nf4",
+    "device": "auto",
+    "context_tokens": 8192,
+    "max_new_tokens": 4096,
+    "enable_thinking": false
   },
   "audio": {
     "model": "laion/clap-htsat-unfused",
