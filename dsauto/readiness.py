@@ -62,8 +62,8 @@ def evaluate(cfg,selection,evidence,roles):
         if r["id"] in used: continue
         reasons=list(r.get("quality",{}).get("exclusion_reasons",[]))
         if not r.get("clean_vocal"): reasons.append("not_declared_clean_vocal")
-        if r["rms"]<=float(cfg.get("selection",{}).get("min_rms",.0001)): reasons.append("very_low_signal")
-        if r["near_clip_fraction"]>float(cfg.get("selection",{}).get("max_clip_fraction",.03)): reasons.append("clipping")
+        if r.get("quality",{}).get("native_rms",r["rms"])<=float(cfg.get("selection",{}).get("min_rms",.0001)): reasons.append("very_low_signal")
+        if r.get("quality",{}).get("native_clip_fraction",r["near_clip_fraction"])>float(cfg.get("selection",{}).get("max_clip_fraction",.03)): reasons.append("clipping")
         if cfg.get("selection",{}).get("target_speaker")!=r.get("speaker"): reasons.append("different_speaker")
         if not reasons: reasons.append("not_selected_within_goal_budget_or_role")
         rejected.append({"path":r["path"],"id":r["id"],"reasons":reasons})
