@@ -82,12 +82,8 @@ def acquire(cfg):
             elif old.get("status")!="rejected":
                 # Unknown submission outcome: never download twice.
                 continue
-        if item.get("manual_download"): 
-            state[key]={"id":ident,"license":license_data,"status":"manual_download","url":item["manual_download"]}
-            write(state_path,state)
-            continue
-        if item.get("installed"):
-            state[key] = {"id":ident,"license":license_data,"path":item.get("path"),"status":"already_installed"}
+        if item.get("manual_download") or not item.get("sources"):
+            state[key]={"id":ident,"license":license_data,"status":"manual_download","url":item.get("manual_download") or item.get("homepage")}
             write(state_path,state)
             continue
         state[key] = {"id":ident,"license":license_data,"status":"submission_pending"}
