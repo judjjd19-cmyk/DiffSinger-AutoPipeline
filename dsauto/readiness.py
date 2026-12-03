@@ -66,7 +66,7 @@ def evaluate(cfg,selection,evidence,roles):
         if not reasons: reasons.append("not_selected_within_goal_budget_or_role")
         rejected.append({"path":r["path"],"id":r["id"],"reasons":reasons})
     return {"status":"needs_data" if any(x["needs"] for x in reports.values()) else "ready_for_preparation",
-            "roles":reports,"analysis_errors":evidence.get("errors",[]),"not_selected":rejected,
+            "roles":reports,"analysis_errors":evidence.get("errors",[]),"not_selected":rejected,"quality_report":"quality_report.json",
             "policy":{"min_goal_fraction":ratio,"min_recordings_per_language":min_files,
                       "note":"Configurable preparation gate, not a scientifically proven universal minimum or quality guarantee."}}
 
