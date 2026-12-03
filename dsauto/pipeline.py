@@ -140,8 +140,8 @@ def waveform_dataset(sources,folder,settings=None,restore_ids=(),original_ids=No
                     raise ValueError("Approved restoration requires audio_sr.enabled")
                 original=folder/"originals"/(h+p.suffix.lower())
                 original.parent.mkdir(exist_ok=True)
-                if not original.exists():
-                    shutil.copy2(p,original)
+                from .select import copy_checked
+                copy_checked(p,original,h)
                 dest=folder/"wavs"/(h+".wav")
                 metadata=folder/"restoration"/(h+".json")
                 if metadata.is_file() and dest.is_file():
@@ -155,9 +155,8 @@ def waveform_dataset(sources,folder,settings=None,restore_ids=(),original_ids=No
             else:
                 dest=folder/"wavs"/(h+p.suffix.lower())
                 dest.parent.mkdir(exist_ok=True)
-                if not dest.exists():
-                    try: dest.hardlink_to(p)
-                    except OSError: shutil.copy2(p,dest)
+                from .select import copy_checked
+                copy_checked(p,dest,h)
             row={"file":str(dest.relative_to(folder)),"sha256":file_hash(dest),"input_sha256":h,"original_sha256":original_ids.get(h,h),
                  "speaker":src["speaker"],"license":src.get("license",""),**native_signal(dest)}
             if restoration is not None:
@@ -289,7 +288,9 @@ def advance(cfg,start=False,refresh=False):
             from .model_policy import settings_for
             ids=[p["id"] for p in selection["roles"]["vocoder"]["selected"] if p.get("audio_sr")]
             try:
-                data=read(out/"dataset.json") if (out/"dataset.json").exists() else waveform_dataset(sources,out,settings_for(c,role),ids,original_ids)
+                data=waveform_dataset(sources,out,settings_for(c,role),ids,original_ids) if not (out/"dataset.json").exists() else read(out/"dataset.json")
+                if any(not (out/r["file"]).is_file() for r in data["recordings"]):
+                    data=waveform_dataset(sources,out,settings_for(c,role),ids,original_ids)
             except (ValueError,RuntimeError,OSError,ImportError) as exc:
                 return done("blocked_audio_sr",role=role,reason=str(exc))
             prepared[role]={"files":data["files"],"seconds":data["seconds"],"folder":str(out),"restored_files":data.get("restored_files",0)}
@@ -357,7 +358,23 @@ def advance(cfg,start=False,refresh=False):
         body={"sources":ready_sources,"out_dir":str(job_root/"datasets"/role),
               "dictionaries":w.get("dictionaries",{}),"extra_phonemes":w.get("extra_phonemes",[]),
               "phonemizer_profiles":used_profiles,"validation_files":3}
-        response=job(client,role_root/"build.json","/training/dataset/build",body)
+        build_journal=role_root/"build.json"
+        resolved_build=role_root/"build-resolved.json"
+        if resolved_build.is_file():
+            saved=read(resolved_build)
+            build_journal=role_root/saved["journal"]
+        if build_journal.exists():
+            previous=read(build_journal)
+            terminal=previous.get("terminal") or {}
+            if previous.get("rejected") or terminal.get("status") in ("failed","cancelled"):
+                if previous["request"]!=body:
+                    # Only a definitively failed request can be changed. Native
+                    # builder reuses identical output audio on the next attempt.
+                    build_journal=role_root/("build-"+digest(body)[:12]+".json")
+            else:
+                body=previous["request"]
+        write(resolved_build,{"journal":build_journal.name})
+        response=job(client,build_journal,"/training/dataset/build",body)
         if response["status"] in JOB_ACTIVE:
             return done("building",role=role,job=response)
         if response["status"]!="done":
