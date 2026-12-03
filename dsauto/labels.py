@@ -157,7 +157,7 @@ def prepare_labels(cfg,role,native,sources,report_path,data=None):
                               "source_csv":source_csv.get(name.split("-",1)[0]),"csv":row})
     if report_path.is_file():
         previous=read(report_path)
-        if previous.get("status")=="complete" and previous.get("optional")==fields and previous.get("files")==len(tasks) and (role!="variance" or "rhythm" in previous) and all(Path(t["ds"]).is_file() for t in tasks):
+        if previous.get("status")=="complete" and previous.get("optional")==fields and previous.get("files")==len(tasks) and "unpitched_recordings" in previous and (role!="variance" or "rhythm" in previous) and all(Path(t["ds"]).is_file() for t in tasks):
             return previous
     # Optional extractors run in an isolated import namespace. The basic path
     # needs no additional installation and reuses the native DS outputs.
