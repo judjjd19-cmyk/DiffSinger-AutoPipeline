@@ -15,7 +15,7 @@ def get_retry(client,uri):
             if exc.response.status_code not in (429,502,503,504) or attempt==2: raise
         time.sleep(2**attempt)
 
-def job(client,path,endpoint,body):
+def job(client,path,endpoint,body,retry_item_errors=False):
     if endpoint not in ("/training/dataset/prepare","/training/dataset/build","/separate","/align"):
         raise ValueError("Only data preparation endpoints are supported")
     # Preparation jobs are not covered by upstream run idempotency.
@@ -23,7 +23,10 @@ def job(client,path,endpoint,body):
         old=read(path)
         if old["request"]!=body or old["endpoint"]!=endpoint:
             raise ValueError("Job request differs from journal")
-        if old.get("rejected") or old.get("terminal",{}).get("status") in ("failed","cancelled"):
+        terminal=old.get("terminal",{})
+        items=(terminal.get("result") or {}).get("items",[]) if retry_item_errors else []
+        item_failed=bool(items) and all(not item.get("ok",False) for item in items)
+        if old.get("rejected") or terminal.get("status") in ("failed","cancelled") or item_failed:
             # A failed/cancelled or definitively rejected job is not active.
             # A later explicit resume retries that operation only, retaining history.
             stamp=str(time.time_ns())
