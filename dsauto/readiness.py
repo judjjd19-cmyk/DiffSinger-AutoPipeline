@@ -93,15 +93,25 @@ def prepared_readiness(cfg,result):
     import csv
     from pathlib import Path
     counts={}
+    specials=Counter()
     for s in speakers:
         path=Path(s.get("raw_data_dir",""))/"transcriptions.csv"
         if not s.get("raw_data_dir") or not path.is_file(): continue
         with path.open(encoding="utf-8-sig",newline="") as f:
             for row in csv.DictReader(f):
                 for phone in row.get("ph_seq","").split():
-                    if phone in ("SP","AP","<PAD>"): continue
+                    if phone in ("SP","AP"):
+                        specials[phone]+=1
+                        continue
+                    if phone=="<PAD>": continue
                     lang,symbol=phone.split("/",1) if "/" in phone else (s["language"],phone)
                     counts.setdefault(lang,Counter())[symbol]+=1
+    # The pinned native DiffSinger phoneme dictionary includes AP and SP even
+    # when neither is in the lexical dictionary. They require real timed labels.
+    absent_specials=[p for p in ("AP","SP") if not specials[p]]
+    if absent_specials:
+        blockers.append({"code":"missing_native_special_phones","phones":absent_specials,
+                         "action":"Supply real breath/pause intervals with corresponding AP/SP labels; do not relabel voiced audio."})
     for lang,path in result.get("dictionaries",{}).items():
         dp=Path(path)
         if not dp.is_file(): continue
