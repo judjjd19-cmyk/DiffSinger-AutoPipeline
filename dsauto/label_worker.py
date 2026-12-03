@@ -1,0 +1,131 @@
+"""Run upstream DiffSinger feature functions on completed native raw datasets."""
+import csv
+import math
+import sys
+from pathlib import Path
+
+if __package__ in (None,""):
+    sys.path.insert(0,str(Path(__file__).resolve().parent.parent))
+
+from dsauto.core import read,write
+from dsauto.labels import BASE,CURVES,numeric,valid_curve,note_glide_for,REVISION
+
+def extract(row,audio,fields):
+    # Match pinned upstream default feature grid and WORLD decomposition.
+    import librosa
+    import numpy as np
+    import torch
+    from utils.binarizer_utils import (get_energy_librosa,get_breathiness,
+        get_voicing,get_tension_base_harmonic,SinusoidalSmoothingConv1d)
+    from utils.decomposed_waveform import DecomposedWaveform
+    from utils.pitch_utils import interp_f0
+    from utils.infer_utils import resample_align_curve
+    sr,hop,win=44100,512,2048
+    dt=hop/sr
+    waveform,_=librosa.load(audio,sr=sr,mono=True)
+    length=int(torch.round(torch.tensor(numeric(row["ph_dur"]),dtype=torch.float32).cumsum(0)/dt+.5)[-1])
+    if length<=0:
+        raise ValueError("Empty duration grid")
+    values=np.asarray(numeric(row["f0_seq"]),dtype=np.float32)
+    source_dt=float(row["f0_timestep"])
+    f0,uv=interp_f0(values)
+    f0=resample_align_curve(f0,source_dt,dt,length)
+    uv=resample_align_curve(uv.astype(np.float32),source_dt,dt,length)>.5
+    device="cuda" if torch.cuda.is_available() else "cpu"
+    dec=None
+    if any(x!="energy" for x in fields):
+        dec=DecomposedWaveform(waveform,samplerate=sr,f0=f0*~uv,
+            hop_size=hop,fft_size=win,win_size=win,algorithm="world",device=device)
+    functions={"breathiness":get_breathiness,"voicing":get_voicing,
+               "tension":get_tension_base_harmonic}
+    smooth=SinusoidalSmoothingConv1d(round(.06/dt)).eval().to(device)
+    with torch.no_grad():
+        for field in fields:
+            if field=="energy":
+                values=get_energy_librosa(waveform,length,hop_size=hop,win_size=win)
+            else:
+                values=functions[field](dec,None,None,length=length)
+            values=smooth(torch.from_numpy(np.asarray(values,dtype=np.float32)).to(device)[None])[0].cpu().numpy()
+            if not np.isfinite(values).all():
+                raise ValueError("Nonfinite upstream "+field)
+            row[field]=" ".join(format(float(v),".7g") for v in values)
+            row[field+"_timestep"]=str(dt)
+    return row
+
+def process(payload):
+    fields=payload["fields"];role=payload["role"]
+    if payload.get("upstream"):
+        sys.path.insert(0,payload["upstream"])
+    report={"role":role,"required":BASE[role],"optional":fields,
+            "source_revision":REVISION,"files":0,"complete":0,"missing":[],
+            "extracted":{},"reused":{}}
+    csv_updates={}
+    for task in payload["tasks"]:
+        path=Path(task["ds"])
+        report["files"]+=1
+        if not path.is_file():
+            report["missing"].append({"file":task["name"],"fields":["ds"],"reason":"Native builder did not retain DS"})
+            continue
+        try:
+            entries=read(path)
+            if not isinstance(entries,list) or len(entries)!=1:
+                raise ValueError("Expected one DS segment per prepared audio")
+            row=entries[0]
+            missing=[f for f in BASE[role] if not str(row.get(f,"")).strip()]
+            if not task["audio"]:
+                missing.append("waveform")
+            if "f0_seq" not in missing and "f0_timestep" not in missing:
+                f0=numeric(row["f0_seq"]);dt=float(row["f0_timestep"])
+                if not f0 or any(not math.isfinite(v) or v<0 for v in f0) or not math.isfinite(dt) or dt<=0:
+                    missing.append("valid_f0")
+            if role=="variance":
+                # Native DS may synthesize ph_num fallback, so require the actual
+                # CSV grouping and note fields rather than silently using fallback.
+                for field in ("ph_num","note_seq","note_dur","note_slur"):
+                    if not str(task["csv"].get(field,"")).strip() and field not in missing:
+                        missing.append(field)
+            if missing:
+                report["missing"].append({"file":task["name"],"fields":missing})
+                continue
+            todo=[f for f in fields if f in CURVES and not valid_curve(row,f)]
+            for f in fields:
+                if f in CURVES and f not in todo:
+                    report["reused"][f]=report["reused"].get(f,0)+1
+            if todo:
+                row=extract(row,task["audio"],todo)
+                write(path,[row])
+                for f in todo:
+                    report["extracted"][f]=report["extracted"].get(f,0)+1
+            if "note_glide" in fields:
+                glide=str(row.get("note_glide","")).split()
+                notes=row["note_seq"].split()
+                if len(glide)!=len(notes) or any(g not in ("none","up","down") for g in glide):
+                    value=note_glide_for(row,Path(task["source_ds"]) if task["source_ds"] else None)
+                    if value:
+                        row["note_glide"]=value
+                        write(path,[row])
+                    else:
+                        report["missing"].append({"file":task["name"],"fields":["note_glide"],"reason":"No unambiguous supplied score marking"})
+                        continue
+                csv_updates.setdefault(path.parent.parent/"transcriptions.csv",{})[task["name"]]=row["note_glide"]
+            report["complete"]+=1
+        except (OSError,ValueError,KeyError,TypeError) as exc:
+            report["missing"].append({"file":task["name"],"reason":str(exc)})
+    for table,updates in csv_updates.items():
+        with table.open(encoding="utf-8-sig",newline="") as f:
+            reader=csv.DictReader(f);rows=list(reader);columns=list(reader.fieldnames or [])
+        if "note_glide" not in columns:
+            columns.append("note_glide")
+        for row in rows:
+            if row["name"] in updates:
+                row["note_glide"]=updates[row["name"]]
+        tmp=table.with_suffix(".tmp")
+        with tmp.open("w",encoding="utf-8",newline="") as f:
+            writer=csv.DictWriter(f,fieldnames=columns);writer.writeheader();writer.writerows(rows)
+        tmp.replace(table)
+    report["status"]="complete" if report["complete"]==report["files"] and report["files"] else "missing_labels"
+    write(payload["report"],report)
+    return report
+
+if __name__=="__main__":
+    process(read(sys.argv[1]))
