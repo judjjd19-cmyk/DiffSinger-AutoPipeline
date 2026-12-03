@@ -27,8 +27,9 @@ def groups_for(cfg,plan,role):
     hours=float(hours)
     if not math.isfinite(hours) or hours<=0:
         raise ValueError("Invalid corpus hours for "+role)
-    total=sum(g["weight"] for g in plan["groups"])
-    return [{**g,"target_seconds":round(hours*3600*g["weight"]/total,2)} for g in plan["groups"]]
+    largest=max(g["weight"] for g in plan["groups"])
+    total=sum(g["weight"]/largest for g in plan["groups"])
+    return [{**g,"target_seconds":round(hours*3600*(g["weight"]/largest)/total,2)} for g in plan["groups"]]
 
 def role_records(records,role,settings=None):
     settings=settings or {}
