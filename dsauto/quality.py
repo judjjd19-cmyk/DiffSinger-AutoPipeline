@@ -123,7 +123,9 @@ def asr_engine(settings):
                   chunk_length_s=25,stride_length_s=4)
     def score(path,language,reference):
         if not reference.strip(): raise ValueError("Empty human reference lyrics")
-        result=pipe(str(path),generate_kwargs={"language":language,"task":"transcribe"})
+        import librosa
+        waveform,sr=librosa.load(path,sr=16000,mono=True)
+        result=pipe({"array":waveform,"sampling_rate":sr},generate_kwargs={"language":language,"task":"transcribe"})
         pred=normalize(result["text"]);ref=normalize(reference)
         return {"lyrics_cer":edit_rate(list("".join(ref.split())),list("".join(pred.split()))),
                 "lyrics_wer":edit_rate(ref.split(),pred.split()),"asr_model":name}
@@ -209,10 +211,10 @@ def assess(cfg,records):
     robust_outliers(rows,"singmos_p10")
     speaker_consistency(rows)
     for r in rows:
-        q=r["quality"];q.pop("speaker_embedding",None)
+        q=r["quality"];has_embedding=bool(q.pop("speaker_embedding",None))
         reasons=[]
-        if q.get("sample_rate",0)<=32000:
-            reasons.append("source_sample_rate_at_or_below_32khz")
+        if q.get("sample_rate",0) and q["sample_rate"]<=int(settings.get("min_source_sample_rate",32000)):
+            reasons.append("source_sample_rate_below_policy")
         if q.get("native_clip_fraction",0)>float(cfg.get("selection",{}).get("max_clip_fraction",0.03)):
             reasons.append("native_channel_clipping")
         if q.get("native_rms",1)<=float(cfg.get("selection",{}).get("min_rms",.0001)):
@@ -220,10 +222,7 @@ def assess(cfg,records):
         if not q.get("sample_rate"): reasons.append("native_signal_unavailable")
         if settings.get("require_singmos",True) and "singmos_mean" not in q:
             reasons.append("singmos_unavailable")
-        if settings.get("require_speaker",True) and status.get("speaker")!="disabled" and not any(
-            f["stage"]=="speaker" and f["id"]==r["id"] for f in failures):
-            pass
-        elif settings.get("require_speaker",True):
+        if settings.get("require_speaker",True) and not has_embedding:
             reasons.append("speaker_embedding_unavailable")
         # Model-specific thresholds are opt-in; robust outliers are review flags by default.
         if settings.get("min_singmos") is not None and q.get("singmos_p10",float("-inf"))<float(settings["min_singmos"]):
