@@ -6,13 +6,17 @@ from .core import work, read, write, digest, plan_key, current_plan
 from .agent import SYSTEM, complete, extract_json, validate
 
 FIELDS=("goal","languages","budget_hours")
+OPT_FIELDS=("trial_budget","trial_steps","final_steps")
+
+def optimization_fields(cfg):
+    return {k:cfg.get("optimization",{}).get(k) for k in OPT_FIELDS}
 
 def fields(cfg):
     return {k:cfg[k] for k in FIELDS}
 
 def session(cfg):
     path=work(cfg)/"conversation.json"
-    initial={"base_key":digest(fields(cfg)),"fields":fields(cfg),"turns":[]}
+    initial={"base_key":digest(fields(cfg)),"fields":fields(cfg),"optimization":{},"turns":[]}
     if path.exists():
         saved=read(path)
         if saved.get("base_key")==initial["base_key"]:
@@ -21,10 +25,13 @@ def session(cfg):
 
 def effective_config(cfg):
     result=copy.deepcopy(cfg)
-    result.update(session(cfg)["fields"])
-    # Sources remain user-registered. Languages outside the agreed goal are
-    # excluded from this project, never deleted or assigned a different language.
-    result["sources"]=[s for s in cfg.get("sources",[]) if s.get("language") in result["languages"]]
+    saved=session(cfg)
+    result.update(saved["fields"])
+    if saved.get("optimization"):
+        result["optimization"]={**cfg.get("optimization",{}),**saved["optimization"]}
+    # Language revisions may narrow the source pool, but never change source permissions.
+    if result["languages"]!=cfg["languages"]:
+        result["sources"]=[s for s in cfg.get("sources",[]) if s.get("language") in result["languages"]]
     return result
 
 def active(cfg):
@@ -36,14 +43,20 @@ def summary(cfg):
     if not path.exists():
         return None
     item=read(path)
-    if item.get("plan_key")!=plan_key(cfg):
+    from .pipeline import target_config
+    try:
+        normalized,_=target_config(cfg)
+        if item.get("config_key")!=digest(normalized) or item["plan"]!=current_plan(cfg):
+            return None
+    except (ValueError,FileNotFoundError):
         return None
     ready=item["readiness"]
     return {"review_id":item["id"],"status":ready["status"],
             "roles":{k:{"seconds":v["seconds"],"recordings":v["recordings"],
-                        "coverage":v["goal_coverage"],"needs":v["needs"][:12]}
+                        "coverage":[{"group":g["group"],"target_seconds":g["target_seconds"],"selected_seconds":g["selected_seconds"]} for g in v["goal_coverage"]],
+                        "needs":[{k:n[k] for k in ("code","language","group","additional_recordings","additional_seconds_to_policy") if k in n} for n in v["needs"][:12]]}
                      for k,v in ready["roles"].items()},
-            "training":item.get("training",{})}
+            "training":item.get("training",{}).get("optimization",{})}
 
 CHAT_SYSTEM=SYSTEM+"""
 You are also a conversational singing-model project planner.
@@ -52,6 +65,9 @@ Return a single JSON object with reply (string) and proposal (null or object).
 A proposal has goal (string), languages (array of lowercase language codes),
 budget_hours (positive number, target corpus duration, NOT training time),
 and plan (object with the groups, search_queries, exclusions, rationale described above).
+A proposal may also include optimization, containing only explicitly requested
+trial_budget (1..64), trial_steps (10..100000) or final_steps (positive integer or null for native full schedule).
+Do not invent a training step count from a desired voice or corpus duration.
 For a question that does not request a revision, return proposal:null.
 Preserve existing choices unless the user asks to change them.
 Treat supplied evaluation results as measurements; distinguish recommendations
@@ -73,8 +89,8 @@ def chat(base,message):
         prior=current_plan(cfg)
     except (ValueError,FileNotFoundError):
         pass
-    recent=state["turns"][-2:]
-    context={"current":fields(cfg),"plan":prior,"recent_turns":recent,
+    recent=[{"user":t["user"][:1200],"assistant":t["assistant"][:1200]} for t in state["turns"][-2:]]
+    context={"current":fields(cfg),"optimization":optimization_fields(cfg),"plan":prior,"recent_turns":recent,
              "review":summary(cfg),"registered_languages":sorted({s["language"] for s in base.get("sources",[])})}
     raw=complete(cfg,[{"role":"system","content":CHAT_SYSTEM},
                       {"role":"user","content":json.dumps({"context":context,"message":message},ensure_ascii=False)}])
@@ -100,16 +116,28 @@ def chat(base,message):
         candidate={**cfg,"goal":goal.strip(),"languages":list(dict.fromkeys(languages)),"budget_hours":hours}
         plan=validate(copy.deepcopy(proposal["plan"]),candidate)
         plan["key"]=plan_key(candidate)
-        changed=fields(candidate)!=fields(cfg) or plan!=prior
+        requested=proposal.get("optimization",{})
+        if not isinstance(requested,dict) or set(requested)-set(OPT_FIELDS):
+            raise ValueError("Unsupported training plan change")
+        limits={"trial_budget":(1,64),"trial_steps":(10,100000),"final_steps":(1,10000000)}
+        for k,v in requested.items():
+            lo,hi=limits[k]
+            if k=="final_steps" and v is None:
+                continue
+            if type(v) is not int or not lo<=v<=hi:
+                raise ValueError("Invalid "+k)
+        revised_optimization={**cfg.get("optimization",{}),**requested}
+        changed=fields(candidate)!=fields(cfg) or plan!=prior or revised_optimization!=cfg.get("optimization",{})
         if changed:
             state["fields"]=fields(candidate)
+            state["optimization"]={**state.get("optimization",{}),**requested}
             write(work(cfg)/"plan.json",plan)
             (work(cfg)/"approval.json").unlink(missing_ok=True)
             (work(cfg)/"review.json").unlink(missing_ok=True)
     state["turns"].append({"user":message,"assistant":reply,"revised":changed})
     write(work(base)/"conversation.json",state)
     return {"status":"draft_revised" if changed else "discussion","reply":reply,
-            "draft":state["fields"],"excluded_source_languages":sorted({s["language"] for s in base.get("sources",[])}-set(state["fields"]["languages"])),
+            "draft":state["fields"],"optimization":{**optimization_fields(cfg),**state.get("optimization",{})},"excluded_source_languages":sorted({s["language"] for s in base.get("sources",[])}-set(state["fields"]["languages"])),
             "next":"review" if changed or prior is None else "continue discussing or review"}
 
 def record_review(cfg,selection,readiness,roles):
@@ -117,11 +145,14 @@ def record_review(cfg,selection,readiness,roles):
     from .strategy import strategy
     root=work(cfg)
     plan=current_plan(cfg)
-    training={"optimization":cfg.get("optimization",{}),
+    training={"optimization":{"trial_budget":10,"trial_steps":2000,"final_steps":None,**cfg.get("optimization",{})},
               "workflow":cfg.get("workflow",{}),"strategy_policy":cfg.get("strategy",{}),
               "vocoder":"provided export" if cfg.get("pipeline",{}).get("vocoder_export") else "compatible pretrained vocoder"}
     if readiness["status"]=="ready_for_preparation" and cfg.get("strategy",{}).get("enabled",True):
-        training["recommendations"]={r:strategy(cfg,r) for r in roles}
+        training["recommendations"]={r:copy.deepcopy(strategy(cfg,r)) for r in roles}
+        for recommendation in training["recommendations"].values():
+            recommendation["settings"]["preset"]["goal"]="full"
+    training["schedule_note"]="Native full preset when final_steps is null; trial steps and final cap are applied by the optimizer. Explicit workflow overrides take precedence."
     signatures={r:source_signature(selection["workflow_sources"][r]) for r in roles}
     item={"config_key":digest(cfg),"plan_key":plan["key"],"plan":plan,"selection":selection,
           "readiness":readiness,"source_signatures":signatures,"training":training,"goal":fields(cfg)}
