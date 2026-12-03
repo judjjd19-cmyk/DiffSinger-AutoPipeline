@@ -70,7 +70,7 @@ def freeze_split(result,validation_originals=3,original_ids=None):
         if len(groups)<2:
             raise ValueError("At least two independent prepared originals required per speaker/language")
         ordered=sorted(groups,key=lambda s:hashlib.sha256(s.encode()).hexdigest())
-        count=min(validation_originals,max(1,len(ordered)//5),len(ordered)-1)
+        count=min(max(1,validation_originals),max(1,len(ordered)//5),len(ordered)-1)
         ds["test_prefixes"]=sorted(n for g in ordered[:count] for n in groups[g])
     return config
 
@@ -176,7 +176,7 @@ def waveform_dataset(sources,folder,settings=None,restore_ids=(),original_ids=No
     unique={r["original_sha256"]:r for r in rows}
     rows=list(unique.values())
     ordered=sorted(unique,key=lambda h:hashlib.sha256(h.encode()).hexdigest())
-    held=set(ordered[:min(3,max(1,len(ordered)//5),len(ordered)-1)]) if len(ordered)>1 else set()
+    held=set(ordered[:min(max(1,int((settings or {}).get("validation_originals",3))),max(1,len(ordered)//5),len(ordered)-1)]) if len(ordered)>1 else set()
     for row in rows:
         row["split"]="validation" if row["original_sha256"] in held else "train"
     report={"kind":"waveform_corpus","files":len(rows),"seconds":sum(r["seconds"] for r in rows),
@@ -307,11 +307,13 @@ def advance(cfg,start=False,refresh=False):
         if role=="vocoder":
             out=job_root/"datasets"/role
             from .model_policy import settings_for
+            settings=settings_for(c,role)
+            settings["validation_originals"]=c.get("readiness",{}).get("validation_originals",3)
             ids=[p["id"] for p in selection["roles"]["vocoder"]["selected"] if p.get("audio_sr")]
             try:
-                data=waveform_dataset(sources,out,settings_for(c,role),ids,original_ids) if not (out/"dataset.json").exists() else read(out/"dataset.json")
+                data=waveform_dataset(sources,out,settings,ids,original_ids) if not (out/"dataset.json").exists() else read(out/"dataset.json")
                 if any(not (out/r["file"]).is_file() for r in data["recordings"]):
-                    data=waveform_dataset(sources,out,settings_for(c,role),ids,original_ids)
+                    data=waveform_dataset(sources,out,settings,ids,original_ids)
             except (ValueError,RuntimeError,OSError,ImportError) as exc:
                 return done("blocked_audio_sr",role=role,reason=str(exc))
             prepared[role]={"files":data["files"],"seconds":data["seconds"],"folder":str(out),"restored_files":data.get("restored_files",0),"role_complete":True}
@@ -409,7 +411,7 @@ def advance(cfg,start=False,refresh=False):
         if response["status"]!="done":
             return done("uncertain_native_job" if response["status"] in ("uncertain","paused") else "blocked_build",role=role,job=response)
         data=response["result"]
-        readiness=prepared_readiness(c,data)
+        readiness=prepared_readiness(c,data,role)
         readiness["preparation_reports"]=preparation_reports
         # Recheck duration retained by native preparation and builder; excluded material cannot count.
         selected_entry=selection["roles"][role]
