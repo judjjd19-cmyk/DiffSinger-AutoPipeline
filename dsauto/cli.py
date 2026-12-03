@@ -4,7 +4,7 @@ from .core import load_config,current_plan
 
 def main():
     p = argparse.ArgumentParser(prog="dsauto")
-    p.add_argument("command",choices=["plan","discover","acquire","select","workflow","status"])
+    p.add_argument("command",choices=["plan","discover","acquire","select","workflow","status","gaps","rediscover","vocoder"])
     p.add_argument("config")
     p.add_argument("--role",choices=["joint","acoustic","variance"],default="joint")
     p.add_argument("--refresh",action="store_true")
@@ -27,6 +27,15 @@ def main():
     elif args.command=="workflow":
         from .mvt import workflow
         result = workflow(cfg,args.role,args.start)
+    elif args.command=="gaps":
+        from .feedback import gaps
+        result = gaps(cfg)
+    elif args.command=="rediscover":
+        from .feedback import search_gaps
+        result = search_gaps(cfg)
+    elif args.command=="vocoder":
+        from .feedback import vocoder
+        result = vocoder(cfg,args.start)
     else:
         from .mvt import status
         result = status(cfg,args.role,args.resume)
