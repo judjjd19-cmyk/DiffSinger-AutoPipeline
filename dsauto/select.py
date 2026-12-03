@@ -1,0 +1,136 @@
+import csv
+import shutil
+from pathlib import Path
+from .core import digest, work, write, read, file_hash, current_plan
+from .audio import scan, analyze
+
+def allocate(records,groups,exclusions,role,settings):
+    required = {"acoustic","variance"} if role == "joint" else {role}
+    # Signal filters reject clear unusable recordings only. No invented MOS.
+    pool = [r for r in records if required <= set(r["roles"]) and r["seconds"]>0
+            and r["rms"]>float(settings.get("min_rms",0.0001))
+            and r["near_clip_fraction"]<=float(settings.get("max_clip_fraction",0.03))]
+    if role == "vocoder":
+        pool = [r for r in pool if r["clean_vocal"]]
+    targets = {g["id"]:g["target_seconds"] for g in groups}
+    totals = dict.fromkeys(targets,0.0)
+    used = set()
+    picked = []
+    # Round robin by most underfilled relative target; avoid duplicate allocation.
+    while True:
+        choice = None
+        for g in sorted(groups,key=lambda g:(totals[g["id"]]/targets[g["id"]] if targets[g["id"]] else 1,g["id"])):
+            gid = g["id"]
+            if totals[gid]>=targets[gid]:
+                continue
+            remaining = targets[gid]-totals[gid]
+            candidates = []
+            for r in pool:
+                if r["id"] in used or r["language"] != g["language"]:
+                    continue
+                score = r["scores"][g["audio_description"]]
+                # Exclusions are soft comparative evidence; not a reliable detector.
+                neg = max((r["scores"][x] for x in exclusions),default=-1)
+                margin = score-neg
+                if settings.get("min_similarity") is not None and score<float(settings["min_similarity"]):
+                    continue
+                if settings.get("min_exclusion_margin") is not None and margin<float(settings["min_exclusion_margin"]):
+                    continue
+                # Whole recording selection may overshoot; prefer duration fitting the budget.
+                rank = score - float(settings.get("exclusion_penalty",0.25))*max(0,neg-score) - 0.05*max(0,r["seconds"]-remaining)/max(remaining,1)
+                candidates.append((rank,r["id"],r,score,margin))
+            if candidates:
+                _,_,r,score,margin = max(candidates,key=lambda x:(x[0],x[1]))
+                choice = (gid,r,score,margin)
+                break
+        if choice is None:
+            break
+        gid,r,score,margin = choice
+        used.add(r["id"])
+        totals[gid]+=r["seconds"]
+        picked.append({"group":gid,"id":r["id"],"seconds":r["seconds"],"similarity":score,"exclusion_margin":margin})
+    coverage = [{"group":g["id"],"language":g["language"],"description":g["audio_description"],
+                 "target_seconds":targets[g["id"]],"selected_seconds":totals[g["id"]],
+                 "missing_seconds":max(0,targets[g["id"]]-totals[g["id"]])} for g in groups]
+    return picked,coverage
+
+def copy_checked(src,dst,expected=None):
+    dst.parent.mkdir(parents=True,exist_ok=True)
+    tmp = dst.with_name(dst.name+".tmp")
+    shutil.copy2(src,tmp)
+    if expected and file_hash(tmp)!=expected:
+        tmp.unlink(missing_ok=True)
+        raise ValueError("Source changed while copying: "+str(src))
+    tmp.replace(dst)
+
+def stage(cfg,role,picked,records):
+    lookup = {r["id"]:r for r in records}
+    root = work(cfg)/"selected"/role
+    # Snapshot includes selected recordings and relevant annotation bytes.
+    selected = []
+    for item in picked:
+        r = lookup[item["id"]]
+        p = Path(r["path"])
+        sidecars = [p.with_suffix(ext) for ext in (".txt",".lab",".TextGrid",".textgrid",".ds")]
+        sidecars += [p.parent.parent/d/p.with_suffix(ext).name for d,ext in (("htk",".lab"),("textgrid",".TextGrid"),("ds",".ds"))]
+        sidecars = list(dict.fromkeys(s for s in sidecars if s.is_file()))
+        csvs = [p.parent/"transcriptions.csv",p.parent.parent/"transcriptions.csv"]
+        csvs = list(dict.fromkeys(s for s in csvs if s.is_file()))
+        selected.append((r,sidecars,csvs))
+    key = digest([{"id":r["id"],"speaker":r["speaker"],"language":r["language"],"clean":r["clean_vocal"],
+                   "sidecars":[(str(s),file_hash(s)) for s in sidecars+csvs]} for r,sidecars,csvs in selected])
+    root = root/key
+    manifest = root/"manifest.json"
+    if manifest.exists():
+        existing = read(manifest)
+        if all(Path(s["folder"]).is_dir() for s in existing):
+            return existing
+    groups = {}
+    for r,sidecars,csvs in selected:
+        p = Path(r["path"])
+        group = digest([r["speaker"],r["language"],r["source"],r["clean_vocal"]])[:20]
+        folder = root/group
+        entry = groups.setdefault(group,{"folder":folder,"speaker":r["speaker"],"language":r["language"],"csv":[],"clean":r["clean_vocal"]})
+        new_name = r["id"]
+        # Keep original audio format; upstream handles conversion.
+        dest = folder/(new_name+p.suffix.lower())
+        copy_checked(p,dest,r["id"])
+        for side in sidecars:
+            suffix = side.suffix
+            target = folder/(new_name+suffix)
+            if target.exists() and file_hash(target)!=file_hash(side):
+                raise ValueError("Conflicting sidecar labels: "+str(p))
+            copy_checked(side,target)
+        matched = []
+        for cs in csvs:
+            with cs.open(encoding="utf-8-sig",newline="") as f:
+                for row in csv.DictReader(f):
+                    if row.get("name")==p.stem:
+                        matched.append({**row,"name":new_name})
+        if matched:
+            if any(x!=matched[0] for x in matched):
+                raise ValueError("Conflicting CSV annotations: "+str(p))
+            entry["csv"].append(matched[0])
+    sources = []
+    for entry in groups.values():
+        if entry["csv"]:
+            rows = entry["csv"]
+            fields = list(dict.fromkeys(k for row in rows for k in row))
+            with (entry["folder"]/"transcriptions.csv").open("w",encoding="utf-8",newline="") as f:
+                w = csv.DictWriter(f,fieldnames=fields)
+                w.writeheader();w.writerows(rows)
+        sources.append({"folder":str(entry["folder"]),"speaker":entry["speaker"],"language":entry["language"],"role":"main"})
+    write(manifest,sources)
+    return sources
+
+def select(cfg):
+    plan = current_plan(cfg)
+    records,errors = analyze(cfg,plan,scan(cfg))
+    report = {"plan_key":plan["key"],"analysis_errors":errors,"roles":{},"workflow_sources":{}}
+    for role in ("joint","acoustic","variance","vocoder"):
+        picked,coverage = allocate(records,plan["groups"],plan["exclusions"],role,cfg.get("selection",{}))
+        report["roles"][role] = {"selected":picked,"coverage":coverage}
+        if role!="vocoder":
+            report["workflow_sources"][role] = stage(cfg,role,picked,records)
+    write(work(cfg)/"selection.json",report)
+    return report
