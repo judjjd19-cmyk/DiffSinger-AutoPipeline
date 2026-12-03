@@ -82,7 +82,55 @@ def note_glide_for(row,source):
         return " ".join(matches[0])
     return None
 
-def prepare_labels(cfg,role,native,sources,report_path):
+def reconcile_ds(native,data):
+    """Restore DS metadata lost in the native builder, using the same prepared waveform.
+    The final CSV is authoritative for phoneme/score fields; F0 remains a measured curve.
+    """
+    by_target={str(Path(r["prepared"]).resolve()):Path(r["file"]) for r in data.get("recordings",[])
+               if r.get("prepared") and r.get("file")}
+    fields=("ph_seq","ph_dur","ph_num","note_seq","note_dur","note_slur","note_glide")
+    for dataset in native["datasets"]:
+        folder=Path(dataset["raw_data_dir"])
+        with (folder/"transcriptions.csv").open(encoding="utf-8-sig",newline="") as f:
+            for row in csv.DictReader(f):
+                name=row["name"]
+                dest=folder/"ds"/(name+".ds")
+                if dest.is_file():
+                    continue
+                target=next((folder/"wavs"/(name+ext) for ext in (".wav",".flac")
+                             if (folder/"wavs"/(name+ext)).is_file()),None)
+                if target is None:
+                    continue
+                audio=by_target.get(str(target.resolve()))
+                if audio is None or not audio.is_file():
+                    continue
+                candidates=(audio.parent.parent/"ds"/(audio.stem+".ds"),audio.with_suffix(".ds"))
+                source=next((p for p in candidates if p.is_file()),None)
+                if source is None:
+                    continue
+                entries=read(source)
+                if not isinstance(entries,list) or len(entries)!=1:
+                    continue
+                old=entries[0]
+                try:
+                    f0=numeric(old["f0_seq"]);dt=float(old["f0_timestep"])
+                    if not f0 or any(not math.isfinite(v) or v<0 for v in f0) or not math.isfinite(dt) or dt<=0:
+                        continue
+                except (ValueError,TypeError,KeyError):
+                    continue
+                # The builder copied exactly this waveform. Retain F0 independent
+                # of the canonical phoneme spelling, not stale score boundaries.
+                from .core import file_hash
+                if file_hash(audio)!=file_hash(target):
+                    continue
+                new={"offset":0.0,"text":row.get("word_seq",""),
+                     "f0_seq":old["f0_seq"],"f0_timestep":old["f0_timestep"]}
+                new.update({k:row[k] for k in fields if row.get(k)})
+                write(dest,[new])
+
+def prepare_labels(cfg,role,native,sources,report_path,data=None):
+    if data is not None:
+        reconcile_ds(native,data)
     fields=requested(cfg,role)
     by_original={}
     source_csv={}
