@@ -73,7 +73,7 @@ def prepare_body(cfg,src,out):
             "extra_languages":[l for l in cfg["languages"] if l!=src["language"]],
             "phonemizer_profiles":w.get("phonemizer_profiles",{}),
             "label_mode":p.get("label_mode","missing"),"label_model":p.get("label_model","auto"),
-            "segment":True,"estimate_notes":True,"write_ds":True,
+            "segment":True,"max_length":p.get("max_length",15),"estimate_notes":True,"write_ds":True,
             "f0_method":p.get("f0_method","auto"),"cache":"use"}
 
 
@@ -138,7 +138,7 @@ def advance(cfg,start=False,refresh=False):
     # Keep analysis/preparation independent from training budget choices.
     identity=digest({"goal":c["goal"],"languages":c["languages"],"sources":c["sources"],
                      "budget_hours":c["budget_hours"],"selection":c["selection"],
-                     "audio":c.get("audio",{}),"llm":c.get("llm",{}),"technique":c.get("technique",{}),
+                     "audio":c.get("audio",{}),"quality":c.get("quality",{}),"llm":c.get("llm",{}),"technique":c.get("technique",{}),
                      "workflow":c.get("workflow",{}),"readiness":c.get("readiness",{}),
                      "optimization":opt,"strategy":c.get("strategy",{}),"roles":roles,"pipeline":c.get("pipeline",{})})
     state=read(state_path) if state_path.exists() else None
