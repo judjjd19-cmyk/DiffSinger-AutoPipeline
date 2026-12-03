@@ -16,7 +16,7 @@ def options(cfg):
 
 def separation(client,src,out,model,stem,sr):
     body={"input":{"items":[{"path":str(src),"name":out.stem}]},"model":model,
-          "stems":[stem],"output_format":"wav","output_dir":str(out.parent/"stems"),"sample_rate":sr}
+          "stems":[stem] if stem=="vocals" else None,"output_format":"wav","output_dir":str(out.parent/"stems"),"sample_rate":sr}
     journal=out.with_suffix(".job.json")
     response=job(client,journal,"/separate",body)
     while response["status"] in ("queued","running"):
@@ -26,16 +26,19 @@ def separation(client,src,out,model,stem,sr):
         raise RuntimeError("Separation job failed: "+str(response))
     item=response["result"]["items"][0]
     files=item.get("files",{})
-    candidates=[v for k,v in files.items() if stem==k or stem in k]
+    aliases={"no_reverb","no_echo","no_reverb_echo","no_echo_reverb","dry"} if stem=="no_reverb" else {"vocals"}
+    candidates=[v for k,v in files.items() if k.lower().replace("-","_").replace(" ","_") in aliases]
     if not item.get("ok") or len(candidates)!=1 or not Path(candidates[0]).is_file():
         raise RuntimeError("Requested stem not produced: "+str(item))
     shutil.copy2(candidates[0],out)
 
 def clean_signal(src,out,action):
     import soundfile as sf
-    import numpy as np
     if action=="denoise":
-        import noisereduce as nr
+        try:
+            import noisereduce as nr
+        except ImportError as exc:
+            raise RuntimeError("Install the optional restoration dependency: pip install -e .[restoration]") from exc
         audio,sr=sf.read(src,dtype="float32",always_2d=True)
         # Moderate nonstationary spectral suppression; not applied to clean sources.
         clean=nr.reduce_noise(y=audio.T,sr=sr,stationary=False,prop_decrease=.5,n_jobs=1).T
