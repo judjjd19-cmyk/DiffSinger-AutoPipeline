@@ -4,7 +4,7 @@ from .core import load_config,current_plan
 
 def main():
     p = argparse.ArgumentParser(prog="dsauto")
-    p.add_argument("command",choices=["plan","discover","acquire","select","workflow","status","gaps","rediscover","vocoder","strategy","tune","decide","optimize"])
+    p.add_argument("command",choices=["run","plan","discover","acquire","select","workflow","status","gaps","rediscover","vocoder","strategy","tune","decide","optimize"])
     p.add_argument("config")
     p.add_argument("--role",choices=["joint","acoustic","variance"],default="joint")
     p.add_argument("--refresh",action="store_true")
@@ -14,7 +14,15 @@ def main():
     p.add_argument("--run-id",help="Existing toolkit training run ID for decide")
     args = p.parse_args()
     cfg = load_config(args.config)
-    if args.command=="plan":
+    if args.command=="run":
+        from .pipeline import advance, RUNNING
+        import time
+        result = advance(cfg,args.start,args.refresh)
+        while args.start and args.loop and result.get("status") in RUNNING:
+            print(json.dumps({"status":result["status"],"model":result.get("model"),"role":result.get("role")}),flush=True)
+            time.sleep(max(5,min(120,int(cfg.get("optimization",{}).get("poll_seconds",30)))))
+            result = advance(cfg,True)
+    elif args.command=="plan":
         from .agent import plan
         result = plan(cfg,args.refresh)
     elif args.command=="discover":
