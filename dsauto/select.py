@@ -122,7 +122,9 @@ def stage(cfg,role,picked,records):
         sidecars = [p.with_suffix(ext) for ext in (".txt",".lab",".TextGrid",".textgrid",".ds")]
         sidecars += [p.parent.parent/d/p.with_suffix(ext).name for d,ext in (("htk",".lab"),("textgrid",".TextGrid"),("ds",".ds"))]
         sidecars = list(dict.fromkeys(s for s in sidecars if s.is_file()))
-        csvs = [p.parent/"transcriptions.csv",p.parent.parent/"transcriptions.csv"]
+        if role=="vocoder":
+            sidecars=[]
+        csvs = [] if role=="vocoder" else [p.parent/"transcriptions.csv",p.parent.parent/"transcriptions.csv"]
         csvs = list(dict.fromkeys(s for s in csvs if s.is_file()))
         selected.append((r,sidecars,csvs))
     key = digest([{"id":r["id"],"speaker":r["speaker"],"language":r["language"],"clean":r["clean_vocal"],"license":r["license_evidence"],
@@ -185,8 +187,8 @@ def select(cfg):
     write(work(cfg)/"selection_evidence.json",{"records":records,"errors":errors})
     report = {"plan_key":plan["key"],"analysis_errors":errors,"technique":technique_report,"quality":quality_report["models"],"roles":{},"workflow_sources":{}}
     for role in ("joint","acoustic","variance","vocoder"):
-        role_rows=role_records(records,role)
         settings=settings_for(cfg,role)
+        role_rows=role_records(records,role,settings)
         picked,coverage = allocate(role_rows,groups_for(cfg,plan,role),plan["exclusions"],role,settings)
         required = {"acoustic","variance"} if role == "joint" else {role}
         eligible = [r for r in role_rows if required <= set(r["roles"]) and not r.get("quality",{}).get("exclusion_reasons") and (role != "vocoder" or r["clean_vocal"])]
