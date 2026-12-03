@@ -15,6 +15,40 @@ def get_retry(client,uri):
             if exc.response.status_code not in (429,502,503,504) or attempt==2: raise
         time.sleep(2**attempt)
 
+KINDS={"/training/dataset/prepare":"dataset_prepare",
+       "/training/dataset/build":"dataset_build","/separate":"separate","/align":"align"}
+
+def request_matches(actual,expected):
+    # Pydantic includes upstream default fields in JobInfo.params.
+    if isinstance(expected,dict):
+        return isinstance(actual,dict) and all(k in actual and request_matches(actual[k],v) for k,v in expected.items())
+    if isinstance(expected,list):
+        return isinstance(actual,list) and len(actual)==len(expected) and all(request_matches(a,b) for a,b in zip(actual,expected))
+    return actual==expected
+
+def recover_job(client,state,path):
+    submitted=state.get("submitted_at")
+    if submitted is None:
+        # Older journals without an explicit timestamp cannot safely identify a
+        # lost submission from a matching historic request.
+        return None
+    kind=KINDS[state["endpoint"]]
+    def eligible(j):
+        return j.get("kind")==kind and j.get("created_at",0)>=submitted and j.get("id")
+    live=get_retry(client,"/jobs")
+    candidates={j["id"]:j for j in live if eligible(j)}
+    history=get_retry(client,"/jobs/history?limit=200")
+    for j in history.get("jobs",[]):
+        if eligible(j) and j["id"] not in candidates:
+            detail=get_retry(client,"/jobs/"+quote(j["id"],safe=""))
+            candidates[j["id"]]=detail
+    matches=[j for j in candidates.values() if request_matches(j.get("params"),state["request"])]
+    if len(matches)!=1:
+        return None
+    state["id"]=matches[0]["id"]
+    write(path,state)
+    return matches[0]
+
 def job(client,path,endpoint,body,retry_item_errors=False):
     if endpoint not in ("/training/dataset/prepare","/training/dataset/build","/separate","/align"):
         raise ValueError("Only data preparation endpoints are supported")
@@ -48,11 +82,15 @@ def job(client,path,endpoint,body,retry_item_errors=False):
         if state.get("terminal"):
             return state["terminal"]
         if not state.get("id"):
-            # A lost reply may have queued the operation. Do not blindly duplicate it.
-            return {"status":"uncertain","reason":"Inspect upstream job history and record its ID in the journal"}
-        result=get_retry(client,"/jobs/"+quote(state["id"],safe=""))
+            # Reattach only to a unique, matching request; never submit twice.
+            result=recover_job(client,state,path)
+            if result is None:
+                return {"status":"uncertain","reason":"No unique matching upstream job; inspect history before recording its ID in the journal"}
+        else:
+            result=get_retry(client,"/jobs/"+quote(state["id"],safe=""))
     else:
-        write(path,{"endpoint":endpoint,"request":body})
+        submitted=time.time()
+        write(path,{"endpoint":endpoint,"request":body,"submitted_at":submitted})
         try:
             result=client.post(endpoint,body)
         except requests.HTTPError as exc:
@@ -66,7 +104,7 @@ def job(client,path,endpoint,body,retry_item_errors=False):
         ident=result.get("id")
         if not ident:
             raise RuntimeError("No upstream job ID; submission retained as uncertain")
-        write(path,{"endpoint":endpoint,"request":body,"id":ident})
+        write(path,{"endpoint":endpoint,"request":body,"id":ident,"submitted_at":submitted})
     if result.get("status") in ("done","failed","cancelled"):
         state=read(path)
         state["terminal"]=result
