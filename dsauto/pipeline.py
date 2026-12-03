@@ -142,15 +142,18 @@ def advance(cfg,start=False,refresh=False):
                      "workflow":c.get("workflow",{}),"readiness":c.get("readiness",{}),
                      "roles":roles,"pipeline":c.get("pipeline",{})})
     state=read(state_path) if state_path.exists() else None
+    prior=read(root/"data_pipeline_report.json") if (root/"data_pipeline_report.json").exists() else {}
+    if not start and state and state.get("started") and prior.get("status") in ("completed","needs_data_after_preparation","blocked_split"):
+        state=None
     if state and state["identity"]!=identity and state.get("started"):
         prior=read(root/"data_pipeline_report.json") if (root/"data_pipeline_report.json").exists() else {}
-        if prior.get("status") in ("needs_data_after_preparation","blocked_split"):
+        if prior.get("status") in ("completed","needs_data_after_preparation","blocked_split"):
             state=None
         else:
             return {"status":"blocked_changed_configuration","action":"Use a new work_dir for a changed active data preparation project"}
     if refresh and state and state.get("started"):
         prior=read(root/"data_pipeline_report.json") if (root/"data_pipeline_report.json").exists() else {}
-        if prior.get("status") not in ("needs_data_after_preparation","blocked_split"):
+        if prior.get("status") not in ("completed","needs_data_after_preparation","blocked_split"):
             return {"status":"blocked_active_refresh","action":"Use a new work_dir to replace the corpus of an active project"}
         state=None
     if not state or state["identity"]!=identity or not state.get("started"):
@@ -193,12 +196,14 @@ def advance(cfg,start=False,refresh=False):
         write(state_path,state)
     elif not start:
         return read(root/"data_pipeline_report.json") if (root/"data_pipeline_report.json").exists() else {"status":"started"}
+    if prior.get("status")=="completed" and prior.get("snapshot")==state.get("snapshot") and Path(prior["output"]).is_dir():
+        return prior
     selection=state["selection"]
     client=Toolkit(c)
     prepared={}
     job_root=root/"data_pipeline"/state.get("snapshot",identity)
     job_root.mkdir(parents=True,exist_ok=True)
-    result={"target_speaker":target,"readiness":state["readiness"],"prepared":prepared}
+    result={"target_speaker":target,"readiness":state["readiness"],"prepared":prepared,"snapshot":state["snapshot"]}
     def done(status,**extra):
         result.update(status=status,**extra)
         return save(root,result)
@@ -214,7 +219,7 @@ def advance(cfg,start=False,refresh=False):
             write(signature_path,{"signature":state["source_signatures"][role]})
         if role=="vocoder":
             out=job_root/"datasets"/role
-            data=waveform_dataset(sources,out)
+            data=read(out/"dataset.json") if (out/"dataset.json").exists() else waveform_dataset(sources,out)
             prepared[role]={"files":data["files"],"seconds":data["seconds"],"folder":str(out)}
             continue
         ready_sources=[]
@@ -275,7 +280,7 @@ def advance(cfg,start=False,refresh=False):
             readiness["status"]="needs_data"
         prepared[role]=readiness
         write(role_root/"prepared_readiness.json",readiness)
-        if readiness["status"]!="ready_for_trial":
+        if readiness["status"]!="ready_for_dataset":
             return done("needs_data_after_preparation",role=role)
         config_path=role_root/"prepared-config.json"
         if not config_path.exists():
@@ -302,6 +307,9 @@ def advance(cfg,start=False,refresh=False):
                      "phonemizer_profiles":native.get("phonemizer_profiles",{}),
                      "data_report":relative(native["data_report"])}
         write(output/role/"dataset-config.json",data_config)
+        # Native data report contains absolute source-machine paths; preserve the raw
+        # report and add a portable dataset index alongside the final metadata.
+        write(output/role/"data-index.json",{"datasets":data_config["datasets"],"dictionaries":data_config["dictionaries"],"files":entry["files"],"seconds":entry["seconds"],"phonemes":entry["phonemes"]})
         manifest["roles"][role]={"folder":role,"config":role+"/dataset-config.json","files":entry["files"],"seconds":entry["seconds"]}
     write(output/"manifest.json",manifest)
     return done("completed",output=str(output),manifest=manifest)
