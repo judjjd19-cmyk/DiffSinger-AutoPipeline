@@ -36,7 +36,7 @@ def interval_phones(path):
             vals=[m.group(1).replace('""','"') if m.group(1) is not None else
                   float(m.group(2)) if m.group(2) is not None else m.group(3)
                   for m in token.finditer(content)]
-            if vals[:2]!=["ooTextFile","TextGrid"]:
+            if len(vals)<5 or vals[0] not in ("ooTextFile","ooTextFile short") or vals[1]!="TextGrid":
                 return Counter()
             i=4
             if vals[i] in ("<exists>","<absent>"):
