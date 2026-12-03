@@ -18,6 +18,11 @@ def allocate(records,groups,exclusions,role,settings):
     feature_counts = Counter()
     targets = {g["id"]:g["target_seconds"] for g in groups}
     totals = dict.fromkeys(targets,0.0)
+    # Preserve original requested quotas for reporting; adapt only the usable allocation.
+    original_targets = dict(targets)
+    if settings.get("adapt_quotas",True):
+        from .coverage import adapt_targets
+        targets = adapt_targets(pool,groups,targets,feature_targets,settings)
     used = set()
     picked = []
     # Round robin by most underfilled relative target; avoid duplicate allocation.
@@ -56,8 +61,8 @@ def allocate(records,groups,exclusions,role,settings):
         totals[gid]+=r["seconds"]
         picked.append({"group":gid,"id":r["id"],"seconds":r["seconds"],"similarity":score,"exclusion_margin":margin})
     coverage = [{"group":g["id"],"language":g["language"],"description":g["audio_description"],
-                 "target_seconds":targets[g["id"]],"selected_seconds":totals[g["id"]],
-                 "missing_seconds":max(0,targets[g["id"]]-totals[g["id"]])} for g in groups]
+                 "target_seconds":original_targets[g["id"]],"allocated_target_seconds":targets[g["id"]],"selected_seconds":totals[g["id"]],
+                 "missing_seconds":max(0,original_targets[g["id"]]-totals[g["id"]])} for g in groups]
     return picked,coverage
 
 def copy_checked(src,dst,expected=None):
