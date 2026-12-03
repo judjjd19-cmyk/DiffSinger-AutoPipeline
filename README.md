@@ -45,3 +45,21 @@ A source entry in project.json requires folder, speaker, language, roles (acoust
 
 ## Local unit tests
 Run `python -m unittest discover -s tests` after installation. Tests cover planning language constraints and role-specific selection, not actual GPU model quality.
+
+## Evidence-based strategy and bounded optimization
+The LLM provides provisional priorities, not the final training decisions. Selection adds diminishing-return coverage gains from existing HTK/CSV phoneme labels and sampled pitch percentile bands. Within a language it can redistribute flexible quotas according to observed CLAP-best-match capacity and rare coverage; original target deficits remain visible. This is an advisory heuristic, not a calibrated technique classifier. Set `selection.adapt_quotas=false` to retain exact initial priorities; `selection.target_phones` can specify language-to-phone arrays for explicit target inventories. Missing labels remain unknown.
+
+```sh
+dsauto strategy project.json --role joint
+dsauto workflow project.json --role joint --start
+dsauto tune project.json
+dsauto tune project.json --start
+dsauto decide project.json --run-id EXISTING_RUN --role acoustic
+dsauto decide project.json --run-id EXISTING_RUN --role acoustic --start
+```
+
+Automatic strategy (enabled by default) measures actual free VRAM and GPU capability on the toolkit host, chooses native toolkit presets and precision, enables native automatic batch limits and checkpoint-preserving bounded OOM retries. Explicit settings override defaults. Strategy is cached for consistent registration; use a new work directory for a changed run. Remote backend strategy requires disabling automatic local hardware measurement.
+
+For tuning, provide an inspected prepared toolkit run spec JSON (`tuning.spec`, absolute path), explicit positive `tuning.baseline_lr` from the resolved official overlay, optional `tuning.lr_factors` (default [0.5,1,2]) and `tuning.steps` (default 1000). Each dataset needs recording-disjoint frozen test prefixes. The runner registers one trial at a time using the strict idempotent upstream API; rerun to advance or inspect. Candidate selection requires equal completed budgets and finite native validation loss. Acoustic additionally requires the same actual ground-truth WAV references and generated samples, evaluated using mel error, pitch cents, voiced/unvoiced error, duration and clipping. Variance currently compares native validation loss only. No invented scores or RL. Trial ranking uses equal-weight ordinal ranks; perceptual quality and target-style fidelity are not established by these metrics. A final full run from chosen settings is not auto-started. Missing audio or mismatched holdout is an explicit blocker.
+
+`decide --start` dispatches supported actions: resume stopped run, reselect/research corpus deficits, or start configured bounded experiments. Failed/exhausted OOM and incompatible corpus/checkpoint changes are reported for explicit repair rather than blindly retried. No unofficial DiffSinger architecture, RVC or frame-style conditioning added. Real end-to-end GPU and current backend compatibility remain untested.
