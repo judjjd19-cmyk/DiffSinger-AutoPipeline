@@ -88,6 +88,16 @@ def resolve_label_model(client,body):
         raise ValueError("No WFL-ASR catalog model supports "+", ".join(sorted(codes)))
     return {**body,"label_model":candidates[0]["id"]}
 
+# Defaults from the pinned mVocalToolkit phonemizer_profiles.json and
+# default_profile() implementation. Never infer a profile for unsupported languages.
+DEFAULT_PROFILES={"ru":"ru-hhskt","en":"en-arpa-plus","de":"de-marzipan",
+                  "fr":"fr-millefeuille","ko":"ko-g2p","it":"it-openutau",
+                  "es":"es-openutau","pt":"pt-openutau"}
+
+def phonemizer_profiles(cfg):
+    return {**{l:DEFAULT_PROFILES[l] for l in cfg["languages"] if l in DEFAULT_PROFILES},
+            **cfg.get("workflow",{}).get("phonemizer_profiles",{})}
+
 def prepare_body(cfg,src,out,role="joint"):
     w=cfg.get("workflow",{})
     p=dict(w.get("preparation",{}))
@@ -95,7 +105,7 @@ def prepare_body(cfg,src,out,role="joint"):
         p["refine"]={"model":"mrefiner-ru-v0.1.0","mode":"safe"}
     return {**p,"folder":src["folder"],"out_dir":str(out),"language":src["language"],
             "extra_languages":src.get("extra_languages",p.get("extra_languages",[])),
-            "phonemizer_profiles":w.get("phonemizer_profiles",{}),
+            "phonemizer_profiles":phonemizer_profiles(cfg),
             "label_mode":p.get("label_mode","missing"),"label_model":p.get("label_model","auto"),
             "segment":p.get("segment",True),"max_length":p.get("max_length",15),"estimate_notes":role!="acoustic","write_ds":True,
             "f0_method":p.get("f0_method","auto"),"cache":"use"}
@@ -287,6 +297,21 @@ def advance(cfg,start=False,refresh=False):
                 resolved=read(request_path)
                 body=resolved["body"]
                 journal=role_root/resolved["journal"]
+                previous=read(journal) if journal.exists() else {}
+                terminal=previous.get("terminal",{})
+                # Keep successful or potentially active requests immutable.
+                if previous.get("rejected") or terminal.get("status") in ("failed","cancelled"):
+                    candidate=prepare_body(c,src,Path(body["out_dir"]),role)
+                    if any(candidate.get(k)!=body.get(k) for k in ("phonemizer_profiles","extra_languages","segment")):
+                        try:
+                            candidate=resolve_label_model(client,candidate)
+                        except ValueError as exc:
+                            return done("blocked_preparation_model",role=role,source=index,reason=str(exc))
+                        suffix=digest(candidate)[:12]
+                        journal=role_root/("prepare-"+str(index)+"-"+suffix+".json")
+                        candidate["out_dir"]=str(role_root/("prepared-"+str(index)+"-"+suffix))
+                        body=candidate
+                        write(request_path,{"body":body,"journal":journal.name})
             else:
                 previous=read(journal) if journal.exists() else None
                 # Retain submitted and successful jobs exactly as recorded. A failed
@@ -317,7 +342,7 @@ def advance(cfg,start=False,refresh=False):
         w=c.get("workflow",{})
         body={"sources":ready_sources,"out_dir":str(job_root/"datasets"/role),
               "dictionaries":w.get("dictionaries",{}),"extra_phonemes":w.get("extra_phonemes",[]),
-              "phonemizer_profiles":w.get("phonemizer_profiles",{}),"validation_files":3}
+              "phonemizer_profiles":phonemizer_profiles(c),"validation_files":3}
         response=job(client,role_root/"build.json","/training/dataset/build",body)
         if response["status"] in JOB_ACTIVE:
             return done("building",role=role,job=response)
