@@ -38,7 +38,9 @@
     "optional_labels": {
       "acoustic": [],
       "variance": []
-    }
+    },
+    "refine_boundaries": false,
+    "lyrics_alignment": {}
   },
   "technique": {},
   "pipeline": {
@@ -80,5 +82,13 @@
   "rag": {
     "enabled": true,
     "documents": []
+  },
+  "restoration": {
+    "separate": false,
+    "dereverb": false,
+    "denoise": false,
+    "declip": false,
+    "separation_model": "auto",
+    "dereverb_model": "separation-dereverb-echo"
   }
 }
