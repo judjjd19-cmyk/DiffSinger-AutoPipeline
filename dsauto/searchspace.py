@@ -75,10 +75,13 @@ def propose(overlay,steps,budget,seed=42):
         add({k:rng.choice(space[k]) for k in keys})
     return result
 
-def apply(spec,point,steps,trial_dir,name):
+def apply(spec,point,steps,trial_dir,name,isolated_binary=True):
     out=copy.deepcopy(spec)
     out["dir"]=str(trial_dir);out["name"]=name
     cfg=out["config"]
+    if isolated_binary:
+        cfg["binary_data_dir"]=str(trial_dir/"binary")
+        cfg.get("overrides",{}).pop("binary_data_dir",None)
     cfg.pop("early_stopping",None)
     cfg.pop("prepare_only",None)
     cfg.setdefault("preset",{})["goal"]="full"
@@ -93,10 +96,13 @@ def apply(spec,point,steps,trial_dir,name):
         over["val_with_vocoder"]=True
     return out
 
-def final_spec(spec,point,folder,steps=None,validation_interval=None):
+def final_spec(spec,point,folder,steps=None,validation_interval=None,isolated_binary=True):
     out=copy.deepcopy(spec)
     out["dir"]=str(folder);out["name"]="optimized-"+spec["kind"]
     cfg=out["config"];cfg.pop("prepare_only",None)
+    if isolated_binary:
+        cfg["binary_data_dir"]=str(folder/"binary")
+        cfg.get("overrides",{}).pop("binary_data_dir",None)
     cfg.setdefault("preset",{})["goal"]="full"
     over=cfg.setdefault("overrides",{})
     over.pop("lr",None)
