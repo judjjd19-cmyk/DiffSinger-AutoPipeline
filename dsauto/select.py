@@ -118,7 +118,7 @@ def stage(cfg,role,picked,records):
     selected = []
     for item in picked:
         r = lookup[item["id"]]
-        p = Path(r["path"])
+        p = Path(r.get("label_source") or r["path"])
         sidecars = [p.with_suffix(ext) for ext in (".txt",".lab",".TextGrid",".textgrid",".ds")]
         sidecars += [p.parent.parent/d/p.with_suffix(ext).name for d,ext in (("htk",".lab"),("textgrid",".TextGrid"),("ds",".ds"))]
         sidecars = list(dict.fromkeys(s for s in sidecars if s.is_file()))
@@ -140,6 +140,7 @@ def stage(cfg,role,picked,records):
     groups = {}
     for r,sidecars,csvs in selected:
         p = Path(r["path"])
+        label_source=Path(r.get("label_source") or r["path"])
         group = digest([r["speaker"],r["language"],r["source"],r["clean_vocal"],r["license_evidence"]])[:20]
         folder = root/group
         entry = groups.setdefault(group,{"folder":folder,"speaker":r["speaker"],"language":r["language"],"csv":[],"clean":r["clean_vocal"],"license":r["license_evidence"]})
@@ -157,7 +158,7 @@ def stage(cfg,role,picked,records):
         for cs in csvs:
             with cs.open(encoding="utf-8-sig",newline="") as f:
                 for row in csv.DictReader(f):
-                    if row.get("name")==p.stem:
+                    if row.get("name")==label_source.stem:
                         matched.append({**row,"name":new_name})
         if matched:
             if any(x!=matched[0] for x in matched):
@@ -180,7 +181,10 @@ def stage(cfg,role,picked,records):
 
 def select(cfg):
     plan = current_plan(cfg)
-    records,errors = analyze(cfg,plan,scan(cfg))
+    from .restoration import process
+    sources,restoration_errors=process(cfg,scan(cfg))
+    records,errors = analyze(cfg,plan,sources)
+    errors=restoration_errors+errors
     from .quality import assess
     records,quality_report=assess(cfg,records)
     records = enrich(records)
@@ -198,5 +202,7 @@ def select(cfg):
         report["roles"][role] = {"selected":picked,"coverage":coverage,"measured_coverage":summary(role_rows,picked,ft,avail),"policy":{k:settings[k] for k in ("coverage_weight","quality_weight","technique_weight","speaker_weight","pitch_weight")}}
         if role in cfg.get("pipeline",{}).get("roles",["acoustic","variance","vocoder"]):
             report["workflow_sources"][role] = stage(cfg,role,picked,records)
+    used={p["id"] for r in report["roles"].values() for p in r["selected"]}
+    report["restored_sources"]=[{"id":r["id"],"original_id":r["original_id"],"original_sample_rate":r["original_sample_rate"],"history":r["restoration_history"]} for r in records if r["id"] in used and "original_id" in r]
     write(work(cfg)/"selection.json",report)
     return report
