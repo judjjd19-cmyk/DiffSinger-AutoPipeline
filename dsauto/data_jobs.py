@@ -15,7 +15,7 @@ def get_retry(client,uri):
         time.sleep(2**attempt)
 
 def job(client,path,endpoint,body):
-    if endpoint not in ("/training/dataset/prepare","/training/dataset/build","/separate"):
+    if endpoint not in ("/training/dataset/prepare","/training/dataset/build","/separate","/align"):
         raise ValueError("Only data preparation endpoints are supported")
     # Preparation jobs are not covered by upstream run idempotency.
     if path.exists():
