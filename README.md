@@ -18,6 +18,8 @@ dsauto plan project.json
 dsauto discover project.json
 dsauto acquire project.json
 dsauto select project.json
+dsauto gaps project.json
+dsauto rediscover project.json
 dsauto workflow project.json --role joint
 dsauto workflow project.json --role joint --start
 dsauto status project.json --role joint
@@ -27,7 +29,7 @@ Plan and discover do not download audio. Acquisition only accepts explicitly app
 
 Default LLM: Qwen2.5-3B-Instruct (local Transformers, GPU FP16 if available, CPU FP32 otherwise). Set llm.backend=openai for an OpenAI-compatible endpoint, including a local llama.cpp/Ollama compatible server. Keys are read from environment variables, not config. Local model loading is released before audio analysis because commands run separately.
 
-Audio analysis uses CLAP text/audio comparisons over recording windows, plus signal statistics and pYIN estimates. CLAP probabilities are relative to the candidate descriptions, not calibrated singing-technique accuracy. Language/speaker are explicit source metadata, not inferred from CLAP. Selection uses user-budgeted target seconds and records deficiencies rather than generating fake labels. It selects whole recordings; mVocalToolkit handles segmentation and alignment. Pitch estimates are advisory, not training f0. Explicitly configure clean recordings and any separation passes. Joint workflow uses sources authorized for both acoustic and variance; separate roles produce independent workflows, not an automatically assembled bank. No RVC or custom frame-level style conditioning yet.
+Audio analysis uses CLAP text/audio comparisons over recording windows, plus signal statistics and pYIN estimates. CLAP cosine similarities are ranking evidence, not calibrated singing-technique accuracy. Language/speaker are explicit source metadata, not inferred from CLAP. Selection uses user-budgeted target seconds and records deficiencies rather than generating fake labels. It selects whole recordings; mVocalToolkit handles segmentation and alignment. Pitch estimates are advisory, not training f0. Explicitly configure clean recordings and any separation passes. Joint workflow uses sources authorized for both acoustic and variance; separate roles produce independent workflows, not an automatically assembled bank. Vocoder-only data is staged separately from acoustic and variance. Use dsauto vocoder project.json for the upstream check and --start only with explicit base-license acceptance; the documented base is noncommercial. Coverage-driven rediscovery reports candidate metadata, not verified new samples. No RVC conversion, custom frame-level style conditioning, generated-audio evaluation, or automatic separate-model assembly yet.
 
 ## Upstream projects
 - [mVocalToolkit](https://github.com/Megageorgio/mVocalToolkit): dataset catalog, acquisition, source processing, alignment, segmentation, pitch/note extraction, DiffSinger training/export and persisted workflows.
@@ -37,3 +39,9 @@ Audio analysis uses CLAP text/audio comparisons over recording windows, plus sig
 - [Qwen2.5](https://huggingface.co/Qwen/Qwen2.5-3B-Instruct): default planning model.
 
 Status: initial source implementation; real GPU training, model/catalog compatibility, accuracy, and mixed-language/rap support have not been verified. Existing toolkit APIs are used instead of duplicating training code. The repository is public; do not commit audio, credentials, data, or checkpoints. No notebook or training run included.
+
+## Source registration example
+A source entry in project.json requires folder, speaker, language, roles (acoustic, variance and/or vocoder), training_allowed, license_evidence, commercial_allowed when relevant, and clean_vocal for clean original vocal data. Acoustic and variance may use distinct sets. A folder with mixed singers must be registered as separately identified singer folders. Catalog approval requires id, accept_license and license_evidence. Never commit project-specific configuration or work outputs.
+
+## Local unit tests
+Run `python -m unittest discover -s tests` after installation. Tests cover planning language constraints and role-specific selection, not actual GPU model quality.
