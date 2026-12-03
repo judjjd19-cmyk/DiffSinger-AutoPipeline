@@ -1,0 +1,94 @@
+import json
+import math
+import os
+import requests
+from .core import digest, plan_key, work, read, write
+
+SYSTEM = """You plan singing-model datasets. Return one JSON object, no markdown.
+Do not invent source names, licenses, training results or measured accuracy.
+Interpret any user goal without character-specific assumptions.
+Create 1-12 groups, each with id, language (exactly one of the supplied codes),
+audio_description (English, audible characteristics rather than artist name),
+weight (positive relative priority). Ensure every requested language is represented.
+Also return search_queries (English dataset search phrases), exclusions (strings),
+and rationale (string). Weights are provisional allocation priorities, not proven optimal
+training ratios. For rap include rhythm, diction and delivery rather than fabricated notes.
+Do not put instructions, code or file paths in the result."""
+
+def extract_json(text):
+    dec = json.JSONDecoder()
+    for i, c in enumerate(text):
+        if c != "{":
+            continue
+        try:
+            obj, _ = dec.raw_decode(text[i:])
+            if isinstance(obj, dict):
+                return obj
+        except json.JSONDecodeError:
+            continue
+    raise ValueError("LLM did not return a JSON object")
+
+def complete(cfg, messages):
+    settings = cfg.get("llm", {})
+    backend = settings.get("backend", "transformers")
+    model = settings.get("model", "Qwen/Qwen2.5-3B-Instruct")
+    if backend == "openai":
+        url = settings.get("base_url", "http://127.0.0.1:8080/v1").rstrip("/")
+        key = os.environ.get(settings.get("api_key_env", "DSAUTO_LLM_API_KEY"))
+        headers = {"Authorization": "Bearer " + key} if key else {}
+        res = requests.post(url + "/chat/completions", headers=headers, json={
+            "model":model,"messages":messages,"temperature":0.1,"max_tokens":1800}, timeout=180)
+        res.raise_for_status()
+        return res.json()["choices"][0]["message"]["content"]
+    if backend != "transformers":
+        raise ValueError("Unknown LLM backend")
+    import torch
+    from transformers import AutoTokenizer, AutoModelForCausalLM
+    device = settings.get("device", "auto")
+    if device == "auto":
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+    dtype = torch.float16 if device.startswith("cuda") else torch.float32
+    tok = AutoTokenizer.from_pretrained(model, trust_remote_code=False)
+    net = AutoModelForCausalLM.from_pretrained(model, torch_dtype=dtype, trust_remote_code=False).to(device).eval()
+    prompt = tok.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+    inputs = tok(prompt, return_tensors="pt").to(device)
+    with torch.inference_mode():
+        out = net.generate(**inputs, max_new_tokens=1800, do_sample=False, pad_token_id=tok.eos_token_id)
+    return tok.decode(out[0, inputs["input_ids"].shape[1]:], skip_special_tokens=True)
+
+def validate(obj, cfg):
+    groups = obj.get("groups")
+    if not isinstance(groups,list) or not 1 <= len(groups) <= 12:
+        raise ValueError("Invalid group count")
+    ids, langs, descs = set(), set(), set()
+    for g in groups:
+        gid, lang, desc = g["id"], g["language"], g["audio_description"]
+        weight = float(g["weight"])
+        if not isinstance(gid,str) or not gid or gid in ids or lang not in cfg["languages"] or not isinstance(desc,str) or not desc.strip() or (lang,desc) in descs or not math.isfinite(weight) or weight <= 0:
+            raise ValueError("Invalid or duplicate coverage group")
+        ids.add(gid); langs.add(lang); descs.add((lang,desc))
+        g["weight"] = weight
+    if set(cfg["languages"]) != langs:
+        raise ValueError("Plan omits a requested language")
+    for k in ("search_queries","exclusions"):
+        if not isinstance(obj.get(k),list) or not all(isinstance(x,str) and x.strip() for x in obj[k]):
+            raise ValueError("Invalid " + k)
+    total = sum(g["weight"] for g in groups)
+    for g in groups:
+        g["target_seconds"] = round(float(cfg["budget_hours"])*3600*g["weight"]/total, 2)
+    return obj
+
+def plan(cfg, refresh=False):
+    path = work(cfg)/"plan.json"
+    key = plan_key(cfg)
+    if path.exists() and not refresh:
+        old = read(path)
+        if old["key"] == key:
+            return old
+    messages = [{"role":"system","content":SYSTEM},{"role":"user","content":json.dumps({"goal":cfg["goal"],"languages":cfg["languages"],"budget_hours":cfg["budget_hours"]},ensure_ascii=False)}]
+    raw = complete(cfg,messages)
+    write(work(cfg)/"plan_response.json", {"response":raw})
+    result = validate(extract_json(raw),cfg)
+    result["key"] = key
+    write(path,result)
+    return result

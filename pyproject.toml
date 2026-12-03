@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "diffsinger-autopipeline"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = ["requests>=2.31,<3"]
+
+[project.optional-dependencies]
+llm = ["transformers>=4.48,<5", "torch>=2.4", "accelerate>=1"]
+audio = ["transformers>=4.48,<5", "torch>=2.4", "librosa>=0.10.2,<0.12", "soundfile>=0.12", "numpy>=1.26"]
+
+[project.scripts]
+dsauto = "dsauto.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["dsauto*"]

@@ -1,0 +1,41 @@
+{
+  "goal": "Describe the desired singing style, target voice, languages, and exclusions here.",
+  "languages": [
+    "en"
+  ],
+  "budget_hours": 2,
+  "work_dir": "work",
+  "llm": {
+    "backend": "transformers",
+    "model": "Qwen/Qwen2.5-3B-Instruct",
+    "device": "auto"
+  },
+  "audio": {
+    "model": "laion/clap-htsat-unfused",
+    "device": "auto",
+    "window_seconds": 10,
+    "max_windows": 12
+  },
+  "mvt": {
+    "url": "http://127.0.0.1:8765"
+  },
+  "sources": [],
+  "approved_catalog": [],
+  "commercial": false,
+  "workflow": {
+    "name": "voice",
+    "prototype": true,
+    "prototype_steps": 200,
+    "export": true,
+    "preparation": {
+      "label_model": "auto",
+      "label_mode": "missing",
+      "segment": true,
+      "max_length": 20,
+      "f0_method": "auto",
+      "cache": "use"
+    },
+    "pipeline": {},
+    "phonemizer_profiles": {}
+  }
+}

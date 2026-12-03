@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+work/
+data/
+models/
+checkpoints/
+*.wav
+*.flac
+*.mp3
+*.safetensors
+*.ckpt
+*.pth
