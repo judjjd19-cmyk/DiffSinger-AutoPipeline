@@ -32,6 +32,8 @@ def role_records(records,role):
             if q.get("sample_rate")!=44100 or q.get("channels") not in (1,2) or r["seconds"]<.5:
                 continue
         features=dict(r.get("coverage_features",{}))
+        if role in ("acoustic","vocoder"):
+            features={k:v for k,v in features.items() if ":phone_rate:" not in k and ":note_duration:" not in k}
         if role=="vocoder":
             features={k:v for k,v in features.items() if ":phone:" not in k}
         # These are coarse measured pitch, amplitude and voicing distribution features.
