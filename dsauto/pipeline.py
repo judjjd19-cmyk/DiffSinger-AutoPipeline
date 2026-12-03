@@ -48,15 +48,17 @@ def original_id(name):
         raise ValueError("Cannot establish original recording for prepared segment "+name)
     return m.group(1)
 
-def freeze_split(result,validation_originals=3):
+def freeze_split(result,validation_originals=3,original_ids=None):
     """Choose held-out originals and include every segment of those originals."""
+    original_ids=original_ids or {}
     config=copy.deepcopy(result["spec"])
     for ds in config["datasets"]:
         folder=Path(ds["raw_data_dir"])/"wavs"
         groups=defaultdict(list)
         for p in sorted(folder.iterdir()):
             if p.is_file() and p.suffix.lower() in (".wav",".flac"):
-                groups[original_id(p.stem)].append(p.stem)
+                staged_id=original_id(p.stem)
+                groups[original_ids.get(staged_id,staged_id)].append(p.stem)
         if len(groups)<2:
             raise ValueError("At least two independent prepared originals required per speaker/language")
         ordered=sorted(groups,key=lambda s:hashlib.sha256(s.encode()).hexdigest())
@@ -97,12 +99,13 @@ def requested_roles(cfg):
         raise ValueError("Choose acoustic, variance and/or vocoder dataset roles")
     return tuple(dict.fromkeys(roles))
 
-def waveform_dataset(sources,folder,settings=None,restore_ids=()):
+def waveform_dataset(sources,folder,settings=None,restore_ids=(),original_ids=None):
     """Preserve original recordings, without selecting a vocoder or its sample format."""
     from .quality import native_signal
     from .audio_sr import options, Restorer
     opt=options(settings or {})
     restore_ids=set(restore_ids)
+    original_ids=original_ids or {}
     restorer=None
     rows=[]
     folder.mkdir(parents=True,exist_ok=True)
@@ -136,7 +139,7 @@ def waveform_dataset(sources,folder,settings=None,restore_ids=()):
                 if not dest.exists():
                     try: dest.hardlink_to(p)
                     except OSError: shutil.copy2(p,dest)
-            row={"file":str(dest.relative_to(folder)),"sha256":file_hash(dest),"original_sha256":h,
+            row={"file":str(dest.relative_to(folder)),"sha256":file_hash(dest),"input_sha256":h,"original_sha256":original_ids.get(h,h),
                  "speaker":src["speaker"],"license":src.get("license",""),**native_signal(dest)}
             if restoration is not None:
                 row.update(original_file=str(original.relative_to(folder)),restoration=restoration)
@@ -231,6 +234,7 @@ def advance(cfg,start=False,refresh=False):
     if prior.get("status")=="completed" and prior.get("snapshot")==state.get("snapshot") and Path(prior["output"]).is_dir():
         return prior
     selection=state["selection"]
+    original_ids={r["id"]:r["original_id"] for r in selection.get("restored_sources",[])}
     client=Toolkit(c)
     prepared={}
     job_root=root/"data_pipeline"/state.get("snapshot",identity)
@@ -254,7 +258,7 @@ def advance(cfg,start=False,refresh=False):
             from .model_policy import settings_for
             ids=[p["id"] for p in selection["roles"]["vocoder"]["selected"] if p.get("audio_sr")]
             try:
-                data=read(out/"dataset.json") if (out/"dataset.json").exists() else waveform_dataset(sources,out,settings_for(c,role),ids)
+                data=read(out/"dataset.json") if (out/"dataset.json").exists() else waveform_dataset(sources,out,settings_for(c,role),ids,original_ids)
             except (ValueError,RuntimeError,OSError,ImportError) as exc:
                 return done("blocked_audio_sr",role=role,reason=str(exc))
             prepared[role]={"files":data["files"],"seconds":data["seconds"],"folder":str(out),"restored_files":data.get("restored_files",0)}
@@ -328,7 +332,7 @@ def advance(cfg,start=False,refresh=False):
         config_path=role_root/"prepared-config.json"
         if not config_path.exists():
             try:
-                native=freeze_split(data,int(c.get("readiness",{}).get("validation_originals",3)))
+                native=freeze_split(data,int(c.get("readiness",{}).get("validation_originals",3)),original_ids)
             except ValueError as exc:
                 return done("blocked_split",role=role,reason=str(exc))
             write(config_path,native)
