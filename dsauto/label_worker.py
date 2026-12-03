@@ -71,6 +71,21 @@ def process(payload):
             if not isinstance(entries,list) or len(entries)!=1:
                 raise ValueError("Expected one DS segment per prepared audio")
             row=entries[0]
+            # Match the CSV actually consumed by the binarizer rather than an
+            # older copied DS's canonical spelling or score fields.
+            canonical=("ph_seq","ph_dur","ph_num","note_seq","note_dur","note_slur")
+            changed=False
+            for field in canonical:
+                value=task["csv"].get(field)
+                if value and row.get(field)!=value:
+                    if field in ("ph_seq","ph_dur"):
+                        for curve in CURVES:
+                            row.pop(curve,None)
+                            row.pop(curve+"_timestep",None)
+                    row[field]=value
+                    changed=True
+            if changed:
+                write(path,[row])
             missing=[f for f in BASE[role] if not str(row.get(f,"")).strip()]
             if not task["audio"]:
                 missing.append("waveform")
