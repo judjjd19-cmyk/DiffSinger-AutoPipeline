@@ -336,7 +336,7 @@ def advance(cfg,start=False,refresh=False):
         from .labels import prepare_labels
         label_report=role_root/"label-report.json"
         try:
-            labels=prepare_labels(c,role,read(config_path),sources,label_report)
+            labels=prepare_labels(c,role,read(config_path),sources,label_report,data)
         except Exception as exc:
             # Keep completed native preparation and builder outputs. A subsequent
             # run resumes this label stage without downloading or relabeling audio.
