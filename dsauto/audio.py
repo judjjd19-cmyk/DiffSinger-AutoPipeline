@@ -17,6 +17,10 @@ def scan(cfg):
             raise ValueError("Source directory missing: "+str(folder))
         if not src.get("speaker") or src.get("language") not in cfg["languages"]:
             raise ValueError("Source speaker/language metadata missing")
+        extra=src.get("extra_languages",[])
+        if not isinstance(extra,list) or any(l not in cfg["languages"] for l in extra):
+            raise ValueError("Source extra_languages must be explicitly registered project languages")
+        extra=sorted(set(extra)-{src["language"]})
         roles = src.get("roles",[])
         if not roles or not set(roles) <= ROLES or not src.get("license_evidence") or src.get("training_allowed") is not True:
             raise ValueError("Source lacks explicit training permission or roles")
@@ -32,10 +36,12 @@ def scan(cfg):
                 old = seen[h]
                 if (old["speaker"],old["language"]) != (src["speaker"],src["language"]):
                     raise ValueError("Conflicting duplicate recording metadata: "+str(p))
+                if old.get("extra_languages",[])!=extra:
+                    raise ValueError("Conflicting language-mixing declaration for "+str(p))
                 old["roles"] = sorted(set(old["roles"]) & set(roles))
                 continue
             seen[h] = {"id":h,"path":str(p),"source":str(folder),"speaker":src["speaker"],
-                       "language":src["language"],"roles":sorted(set(roles)),
+                       "language":src["language"],"extra_languages":extra,"roles":sorted(set(roles)),
                        "license_evidence":src["license_evidence"],"clean_vocal":src.get("clean_vocal") is True,
                        "restoration":src.get("restoration",[])}
     return list(seen.values())
