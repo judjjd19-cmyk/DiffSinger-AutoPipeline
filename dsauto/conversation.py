@@ -93,6 +93,10 @@ def effective_config(cfg):
     for key in ("lyrics_alignment","phonemizer_profiles","dictionaries"):
         if key in workflow:
             workflow[key]={k:v for k,v in workflow[key].items() if k in languages}
+    selection=result.get("selection",{})
+    for policy in [selection,*selection.get("by_role",{}).values()]:
+        if "target_phones" in policy:
+            policy["target_phones"]={k:v for k,v in policy["target_phones"].items() if k in languages}
     if result["languages"]!=cfg["languages"]:
         result["sources"]=[s for s in cfg.get("sources",[]) if s.get("language") in languages
                            and set(s.get("extra_languages",[]))<=languages]
@@ -148,12 +152,14 @@ def production_summary(cfg):
     path=work(cfg)/"data_pipeline_report.json"
     if not path.exists(): return None
     report=read(path)
-    if report.get("status") not in ("needs_data_after_preparation","blocked_split","blocked_label_extraction","blocked_audio_sr","blocked_lyrics_alignment","blocked_preparation","blocked_build","blocked_preparation_model","blocked_empty_preparation","blocked_changed_sources"):
+    if report.get("status") not in ("needs_data_after_preparation","blocked_split","blocked_label_extraction","blocked_audio_sr","blocked_lyrics_alignment","blocked_preparation","blocked_build","blocked_preparation_model","blocked_empty_preparation","blocked_changed_sources","blocked_audio_analysis","blocked_quality_backend"):
         return None
     role=report.get("role")
     entry=report.get("prepared",{}).get(role,{})
     labels=report.get("labels",entry.get("labels",{}))
+    findings=[p for source in entry.get("preparation_reports",[]) for p in source.get("problems",[])]
     return {"status":report["status"],"role":role,"reason":str(report.get("reason",""))[:600],
+            "preparation_findings":findings[:6],"backend_errors":(report.get("quality_errors") or report.get("analysis_errors") or [])[:5],
             "blockers":entry.get("blockers",[])[:8],
             "missing_label_count":len(labels.get("missing",[])),
             "missing_labels":labels.get("missing",[])[:5]}
