@@ -151,6 +151,7 @@ def prepare_labels(cfg,role,native,sources,report_path,data=None):
                     for row in csv.DictReader(stream):
                         if row.get("note_glide"):
                             source_csv[row["name"]]=row
+    hashes={str(Path(r["prepared"]).resolve()):r.get("sha256") for r in (data or {}).get("recordings",[]) if r.get("prepared")}
     tasks=[]
     for dataset in native["datasets"]:
         folder=Path(dataset["raw_data_dir"])
@@ -159,6 +160,7 @@ def prepare_labels(cfg,role,native,sources,report_path,data=None):
                 name=row["name"]
                 audio=next((folder/"wavs"/(name+ext) for ext in (".wav",".flac") if (folder/"wavs"/(name+ext)).is_file()),None)
                 tasks.append({"name":name,"audio":str(audio) if audio else None,
+                              "audio_sha256":hashes.get(str(audio.resolve())) if audio else None,
                               "ds":str(folder/"ds"/(name+".ds")),
                               "source_ds":by_original.get(name.split("-",1)[0]),
                               "source_csv":source_csv.get(name.split("-",1)[0]),"csv":row})
@@ -178,6 +180,7 @@ def prepare_labels(cfg,role,native,sources,report_path,data=None):
             except (OSError,ValueError,TypeError,IndexError,KeyError):
                 pass
     payload={"role":role,"fields":fields,"tasks":tasks,"report":str(report_path),
+             "curve_cache":str(work(cfg)/"expression-cache"),
              "upstream":str(upstream(cfg)) if needed else None}
     if payload["upstream"]:
         request=report_path.with_suffix(".request.json")
