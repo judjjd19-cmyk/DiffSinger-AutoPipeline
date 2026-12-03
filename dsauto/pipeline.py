@@ -168,28 +168,37 @@ def advance(cfg,start=False,refresh=False):
             return {"status":"blocked_active_refresh","action":"Use a new work_dir to replace the corpus of an active project"}
         state=None
     if not state or state["identity"]!=identity or not state.get("started"):
-        write(state_path,{"identity":identity,"started":False})
-        plan(c,False)
-        selection=select(c)
-        evidence=read(root/"selection_evidence.json")
-        if not evidence["records"] and evidence.get("errors"):
-            return save(root,{"status":"blocked_audio_analysis","analysis_errors":evidence["errors"],"action":"Repair the failed analysis backend before judging corpus adequacy"})
-        readiness=evaluate(c,selection,evidence,roles)
-        readiness["model_diagnostics"]=evaluate(c,selection,evidence,("acoustic","variance","vocoder"))["roles"]
-        write(root/"data_readiness.json",readiness)
-        quality=read(root/"quality_report.json")
-        required=[name for name,flag in (("singmos",c.get("quality",{}).get("require_singmos",True)),("speaker",c.get("quality",{}).get("require_speaker",True))) if flag]
-        unavailable=[name for name in required if quality["models"].get(name)=="disabled" or (isinstance(quality["models"].get(name),dict) and quality["models"][name]["total"]>0 and quality["models"][name]["scored"]==0)]
-        if unavailable:
-            return save(root,{"status":"blocked_quality_backend","models":unavailable,"quality_errors":quality["errors"],"action":"Install or repair the configured specialist evaluators; do not acquire new audio solely because evaluation failed"})
-        if readiness["status"]!="ready_for_preparation":
-            return save(root,{"status":"needs_data","target_speaker":target,"readiness":readiness})
+        from .conversation import record_review, approved_review
         if not start:
-            return save(root,{"status":"ready_for_preparation","target_speaker":target,"readiness":readiness})
-        # Freeze the staged corpus once. Later poll invocations do not repeat analysis.
-        signatures={r:source_signature(selection["workflow_sources"][r]) for r in roles}
+            write(state_path,{"identity":identity,"started":False})
+            plan(c,False)
+            selection=select(c)
+            evidence=read(root/"selection_evidence.json")
+            if not evidence["records"] and evidence.get("errors"):
+                return save(root,{"status":"blocked_audio_analysis","analysis_errors":evidence["errors"],"action":"Repair the failed analysis backend before judging corpus adequacy"})
+            readiness=evaluate(c,selection,evidence,roles)
+            readiness["model_diagnostics"]=evaluate(c,selection,evidence,("acoustic","variance","vocoder"))["roles"]
+            write(root/"data_readiness.json",readiness)
+            quality=read(root/"quality_report.json")
+            required=[name for name,flag in (("singmos",c.get("quality",{}).get("require_singmos",True)),("speaker",c.get("quality",{}).get("require_speaker",True))) if flag]
+            unavailable=[name for name in required if quality["models"].get(name)=="disabled" or (isinstance(quality["models"].get(name),dict) and quality["models"][name]["total"]>0 and quality["models"][name]["scored"]==0)]
+            if unavailable:
+                return save(root,{"status":"blocked_quality_backend","models":unavailable,"quality_errors":quality["errors"],"action":"Install or repair the configured specialist evaluators; do not acquire new audio solely because evaluation failed"})
+            item=record_review(c,selection,readiness,roles)
+            return save(root,{"status":"ready_for_preparation" if readiness["status"]=="ready_for_preparation" else "needs_data",
+                              "target_speaker":target,"readiness":readiness,"review_id":item["id"],
+                              "goal":item["goal"],"plan":item["plan"],"training_plan":item["training"]})
+        try:
+            item=approved_review(c)
+        except (ValueError,FileNotFoundError) as exc:
+            return {"status":"awaiting_approval","reason":str(exc),"action":"Review, then explicitly approve the review_id before starting"}
+        selection=item["selection"]
+        readiness=item["readiness"]
+        signatures=item["source_signatures"]
+        # Use the exact reviewed corpus, not a new LLM proposal or selection.
         state={"identity":identity,"started":True,"roles":list(roles),"readiness":readiness,
-               "selection":selection,"source_signatures":signatures,"snapshot":digest({"identity":identity,"signatures":signatures})}
+               "selection":selection,"source_signatures":signatures,"approval_id":item["id"],
+               "snapshot":digest({"identity":identity,"signatures":signatures,"approval_id":item["id"]})}
         write(state_path,state)
     elif not start:
         return read(root/"pipeline_report.json") if (root/"pipeline_report.json").exists() else {"status":"started"}
