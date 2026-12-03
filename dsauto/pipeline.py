@@ -163,6 +163,8 @@ def advance(cfg,start=False,refresh=False):
     root=work(c)
     state_path=root/"data_pipeline_state.json"
     roles=requested_roles(c)
+    from .labels import label_plan
+    label_plan(c,roles)
     # Distinct data-only state; old model-training journals remain untouched.
     identity=digest({"goal":c["goal"],"languages":c["languages"],"sources":c["sources"],
                      "budget_hours":c["budget_hours"],"selection":c["selection"],
@@ -171,17 +173,17 @@ def advance(cfg,start=False,refresh=False):
                      "roles":roles,"pipeline":c.get("pipeline",{})})
     state=read(state_path) if state_path.exists() else None
     prior=read(root/"data_pipeline_report.json") if (root/"data_pipeline_report.json").exists() else {}
-    if not start and state and state.get("started") and prior.get("status") in ("completed","needs_data_after_preparation","blocked_split"):
+    if not start and state and state.get("started") and prior.get("status") in ("completed","needs_data_after_preparation","blocked_split","blocked_label_extraction","blocked_audio_sr"):
         state=None
     if state and state["identity"]!=identity and state.get("started"):
         prior=read(root/"data_pipeline_report.json") if (root/"data_pipeline_report.json").exists() else {}
-        if prior.get("status") in ("completed","needs_data_after_preparation","blocked_split"):
+        if prior.get("status") in ("completed","needs_data_after_preparation","blocked_split","blocked_label_extraction","blocked_audio_sr"):
             state=None
         else:
             return {"status":"blocked_changed_configuration","action":"Use a new work_dir for a changed active data preparation project"}
     if refresh and state and state.get("started"):
         prior=read(root/"data_pipeline_report.json") if (root/"data_pipeline_report.json").exists() else {}
-        if prior.get("status") not in ("completed","needs_data_after_preparation","blocked_split"):
+        if prior.get("status") not in ("completed","needs_data_after_preparation","blocked_split","blocked_label_extraction","blocked_audio_sr"):
             return {"status":"blocked_active_refresh","action":"Use a new work_dir to replace the corpus of an active project"}
         state=None
     if not state or state["identity"]!=identity or not state.get("started"):
@@ -332,9 +334,9 @@ def advance(cfg,start=False,refresh=False):
             # run resumes this label stage without downloading or relabeling audio.
             return done("blocked_label_extraction",role=role,reason=str(exc),label_report=str(label_report))
         prepared[role]["labels"]=labels
-        if labels["status"]!="complete":
-            return done("needs_data_after_preparation",role=role,labels=labels)
         write(job_root/"datasets"/role/"label-report.json",labels)
+        if labels["status"]!="complete":
+            return done("needs_data_after_preparation",role=role,labels=labels,partial_output=str(job_root/"datasets"))
     # Deliver only finished dataset directories and relative metadata.
     output=job_root/"datasets"
     manifest={"format":"dsauto-data-v1","goal":c["goal"],"languages":c["languages"],"roles":{}}
