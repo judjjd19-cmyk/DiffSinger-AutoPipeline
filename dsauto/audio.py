@@ -1,4 +1,5 @@
 import math
+import gc
 from pathlib import Path
 from .core import digest, file_hash, read, write, work
 
@@ -49,7 +50,7 @@ class Analyzer:
             self.device = "cuda" if torch.cuda.is_available() else "cpu"
         name = a.get("model","laion/clap-htsat-unfused")
         self.processor = ClapProcessor.from_pretrained(name)
-        self.model = ClapModel.from_pretrained(name).to(self.device).eval()
+        self.model = ClapModel.from_pretrained(name,use_kernels=False).to(self.device).eval()
         self.window = max(1,min(30,float(a.get("window_seconds",10))))
         self.limit = max(1,min(1000,int(a.get("max_windows",12))))
         self.descriptions = descriptions
@@ -70,10 +71,10 @@ class Analyzer:
         # CLAP cosine similarities, not technique-class probabilities.
         scores = []
         for clip in clips:
-            inp = self.processor(text=self.descriptions,audios=[clip],sampling_rate=sr,return_tensors="pt",padding=True)
+            inp = self.processor(text=self.descriptions,audio=clip,sampling_rate=sr,return_tensors="pt",padding=True)
             inp = {k:v.to(self.device) for k,v in inp.items()}
             with self.torch.inference_mode():
-                out = self.model(**inp)
+                out = self.model(**inp,return_dict=True)
                 av = self.torch.nn.functional.normalize(out.audio_embeds,dim=-1)
                 tv = self.torch.nn.functional.normalize(out.text_embeds,dim=-1)
                 scores.append((av@tv.T)[0].cpu().tolist())
@@ -124,5 +125,9 @@ def analyze(cfg,plan,records):
             good.append({**rec,**metrics})
         except Exception as e:
             errors.append({"id":rec["id"],"path":rec["path"],"error":str(e)})
-    write(work(cfg)/"analysis_report.json",{"records":good,"errors":errors})
+    del engine
+    gc.collect()
+    import torch
+    if torch.cuda.is_available(): torch.cuda.empty_cache()
+    write(work(cfg)/"analysis_report.json",{"records":good,"errors":errors,"input_count":len(records)})
     return good,errors
