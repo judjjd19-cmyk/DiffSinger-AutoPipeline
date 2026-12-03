@@ -5,6 +5,7 @@ from pathlib import Path
 from .core import digest, work, write, read, file_hash, current_plan
 from .audio import scan, analyze
 from .coverage import enrich, inventory, gain, summary
+from .model_policy import settings_for, groups_for, role_records, extra_rank
 
 def allocate(records,groups,exclusions,role,settings):
     required = {"acoustic","variance"} if role == "joint" else {role}
@@ -18,7 +19,7 @@ def allocate(records,groups,exclusions,role,settings):
             and not r.get("quality",{}).get("exclusion_reasons")]
     if role == "vocoder":
         pool = [r for r in pool if r["clean_vocal"] and Path(r["path"]).suffix.lower() in (".wav",".flac")]
-    available, feature_targets = inventory(pool,settings.get('target_phones'))
+    available, feature_targets = inventory(pool,None if role=="vocoder" else settings.get('target_phones'))
     feature_counts = Counter()
     targets = {g["id"]:g["target_seconds"] for g in groups}
     totals = dict.fromkeys(targets,0.0)
@@ -52,6 +53,7 @@ def allocate(records,groups,exclusions,role,settings):
                 # Whole recording selection may overshoot; prefer duration fitting the budget.
                 rank = score - float(settings.get("exclusion_penalty",0.25))*max(0,neg-score) - 0.05*max(0,r["seconds"]-remaining)/max(remaining,1)
                 rank += float(settings.get('coverage_weight',0.35))*gain(r,feature_counts,feature_targets)
+                rank += extra_rank(r,role,settings)
                 if g["id"] in r.get("technique_scores",{}):
                     rank += float(settings.get("technique_weight",0.35))*r["technique_scores"][g["id"]]
                 q=r.get("quality",{})
@@ -159,11 +161,13 @@ def select(cfg):
     write(work(cfg)/"selection_evidence.json",{"records":records,"errors":errors})
     report = {"plan_key":plan["key"],"analysis_errors":errors,"technique":technique_report,"quality":quality_report["models"],"roles":{},"workflow_sources":{}}
     for role in ("joint","acoustic","variance","vocoder"):
-        picked,coverage = allocate(records,plan["groups"],plan["exclusions"],role,cfg.get("selection",{}))
+        role_rows=role_records(records,role)
+        settings=settings_for(cfg,role)
+        picked,coverage = allocate(role_rows,groups_for(cfg,plan,role),plan["exclusions"],role,settings)
         required = {"acoustic","variance"} if role == "joint" else {role}
-        eligible = [r for r in records if required <= set(r["roles"]) and not r.get("quality",{}).get("exclusion_reasons") and (role != "vocoder" or r["clean_vocal"])]
-        avail, ft = inventory(eligible,cfg.get("selection",{}).get("target_phones"))
-        report["roles"][role] = {"selected":picked,"coverage":coverage,"measured_coverage":summary(records,picked,ft,avail)}
+        eligible = [r for r in role_rows if required <= set(r["roles"]) and not r.get("quality",{}).get("exclusion_reasons") and (role != "vocoder" or r["clean_vocal"])]
+        avail, ft = inventory(eligible,None if role=="vocoder" else settings.get("target_phones"))
+        report["roles"][role] = {"selected":picked,"coverage":coverage,"measured_coverage":summary(role_rows,picked,ft,avail),"policy":{k:settings[k] for k in ("coverage_weight","quality_weight","technique_weight","speaker_weight","pitch_weight")}}
         report["workflow_sources"][role] = stage(cfg,role,picked,records)
     write(work(cfg)/"selection.json",report)
     return report
