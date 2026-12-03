@@ -21,13 +21,15 @@ def evaluate(cfg,selection,evidence,roles):
             if counts[lang]<min_files:
                 missing.append({"code":"recording_count","language":lang,"additional_recordings":min_files-counts[lang],
                                 "action":"Supply distinct clean recordings, not duplicate excerpts"})
+        if role=="vocoder" and len(selected)<2:
+            missing.append({"code":"recording_count","language":"all","additional_recordings":2-len(selected),"action":"Supply distinct original recordings for an independent split"})
         for g in entry["coverage"]:
             floor=g["target_seconds"]*ratio
             if g["selected_seconds"]+0.01<floor:
                 missing.append({"code":"style_duration","language":g["language"],"group":g["group"],
                                 "description":g["description"],"selected_seconds":g["selected_seconds"],
                                 "target_seconds":g["target_seconds"],"additional_seconds_to_policy":floor-g["selected_seconds"],
-                                "action":"Supply more suitable recordings for this goal; CLAP assignment is approximate"})
+                                "action":"Supply more clean original waveform recordings" if role=="vocoder" else "Supply more suitable recordings for this goal; CLAP assignment is approximate"})
         measured=entry.get("measured_coverage",{})
         expected=cfg.get("selection",{}).get("target_phones",{})
         observed={v["feature"]:v for v in measured.get("features",[])}
