@@ -282,7 +282,7 @@ def optimize(cfg,start=False):
     winner=ranked[0]["index"];result["winner"]=winner
     result["variance_evaluation"]="heldout_prediction_and_loss" if case else "native_loss_only" if spec["kind"]=="diffsinger_variance" else None
     # Start a fresh full-budget run using the best tested parameters, not short-run optimizer state.
-    final=final_spec(base,points[winner],folder/"final",opts.get("final_steps"))
+    final=final_spec(base,points[winner],folder/"final",opts.get("final_steps"),resolved.get("val_check_interval"))
     attempts=max(0,min(3,int(opts.get("recovery_attempts",2))))
     for attempt in range(attempts+1):
         native=client.post("/training/overlay",final)["overlay"]
