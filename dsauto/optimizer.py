@@ -188,7 +188,7 @@ def optimize(cfg,start=False):
     points=propose(resolved,steps,budget,int(opts.get("seed",42)))
     case=variance_case(opts,resolved) if spec["kind"]=="diffsinger_variance" else None
     signature=corpus_signature(spec)
-    identity=digest({"spec":spec,"corpus":signature,"resolved":resolved,"steps":steps,"points":points,"case":case,
+    identity=digest({"version":2,"spec":spec,"corpus":signature,"resolved":resolved,"steps":steps,"points":points,"case":case,
                      "final_steps":opts.get("final_steps"),"export":opts.get("export",True)})
     folder=root/"optimization"/identity
     folder.mkdir(parents=True,exist_ok=True)
@@ -215,7 +215,7 @@ def optimize(cfg,start=False):
         if state in ACTIVE: return finish("training_trial",active_trial=i)
         if state=="stopped":
             row["resume"]=resume_once(client,run,folder/("trial-"+str(i)+"-resume.json"))
-            return finish("resuming_trial",active_trial=i)
+            return finish("blocked_resume" if row["resume"].get("status")=="blocked" else "resuming_trial",active_trial=i)
         if state!="done":
             row["failure_kind"]=failure(run);continue
         val=run.get("val_loss")
@@ -250,7 +250,10 @@ def optimize(cfg,start=False):
         return finish("blocked_incomplete_evaluation")
     if len({tuple(r.get("references",[])) for r in eligible})!=1:
         return finish("blocked_holdout_mismatch")
-    ranked=rank(eligible)
+    try:
+        ranked=rank(eligible)
+    except ValueError as exc:
+        return finish("blocked_incomparable_metrics",reason=str(exc))
     result["ranking"]=[r["index"] for r in ranked]
     winner=ranked[0]["index"];result["winner"]=winner
     result["variance_evaluation"]="heldout_prediction_and_loss" if case else "native_loss_only" if spec["kind"]=="diffsinger_variance" else None
@@ -266,7 +269,7 @@ def optimize(cfg,start=False):
         if state in ACTIVE: return finish("training_final")
         if state=="stopped":
             result["resume"]=resume_once(client,run,folder/("final-"+str(attempt)+"-resume.json"))
-            return finish("resuming_final")
+            return finish("blocked_resume" if result["resume"].get("status")=="blocked" else "resuming_final")
         if state=="done":
             if not isinstance(run.get("val_loss"),(float,int)) or not math.isfinite(run["val_loss"]):
                 return finish("blocked_final_nonfinite_loss")
@@ -281,7 +284,7 @@ def optimize(cfg,start=False):
         result["final"]["failure_kind"]=reason
         if reason=="transient":
             result["resume"]=resume_once(client,run,folder/("final-"+str(attempt)+"-resume.json"))
-            return finish("retrying_final")
+            return finish("blocked_resume" if result["resume"].get("status")=="blocked" else "retrying_final")
         if reason not in ("oom","nonfinite") or attempt>=attempts:
             return finish("blocked_recovery",reason=reason)
         final=recovery_spec(final,reason,attempt+1,folder/("final-recovery-"+str(attempt+1)))
