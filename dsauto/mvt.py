@@ -1,8 +1,7 @@
 import os
-import time
 from urllib.parse import quote
 import requests
-from .core import work, read, write, digest
+from .core import work, read, write, digest, current_plan
 
 class Toolkit:
     def __init__(self, cfg):
@@ -85,10 +84,14 @@ def workflow(cfg, role, start=False):
     client = Toolkit(cfg)
     root = work(cfg)
     selected = read(root/"selection.json")
+    if selected["plan_key"] != current_plan(cfg)["key"]:
+        raise ValueError("Selection is stale; run select again")
     sources = selected["workflow_sources"][role]
     if not sources:
         raise ValueError("No authorized selected sources for role "+role)
     settings = dict(cfg.get("workflow",{}))
+    if settings.get("vocoder_training"):
+        raise ValueError("Use standalone vocoder command so clean original data is selected separately")
     name = settings.pop("name","voice")+"-"+role
     # No LLM-generated paths or executable commands enter this request.
     req = {**settings,"project_dir":str(root/"training"),"name":name,"sources":sources,
@@ -107,6 +110,15 @@ def workflow(cfg, role, start=False):
         old = read(state_path)
         if old["key"] != key:
             raise ValueError("Existing workflow differs; use a new work_dir for a new training run")
+        # Look up an existing registration before replay, including after lost replies.
+        try:
+            result = client.get("/training/workflows/registrations/"+key)
+        except requests.HTTPError as e:
+            if e.response.status_code != 404:
+                raise
+        else:
+            write(state_path,{"key":key,"request":req,"result":result})
+            return result
     write(state_path,{"key":key,"request":req})
     result = client.post("/training/workflows",req,{"Idempotency-Key":key})
     write(state_path,{"key":key,"request":req,"result":result})
