@@ -65,7 +65,15 @@
   },
   "selection": {
     "role_hours": {},
-    "vocoder_sample_rates": []
+    "vocoder_sample_rates": [],
+    "audio_sr": {
+      "enabled": false,
+      "target_rate": 44100,
+      "device": "auto",
+      "ode_steps": 4,
+      "chunk_seconds": 8,
+      "seed": 42
+    }
   },
   "rag": {
     "enabled": true,
