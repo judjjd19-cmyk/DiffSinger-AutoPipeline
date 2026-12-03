@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 def read(path):
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+    return json.loads(Path(path).read_text(encoding="utf-8-sig"))
 
 def write(path, value):
     path = Path(path)
