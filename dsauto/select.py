@@ -34,12 +34,12 @@ def allocate(records,groups,exclusions,role,settings):
                     -float(settings.get("quality_review_penalty",.1))*len(q.get("review",[]))
                     -.05*max(0,r["seconds"]-(target-total))/max(1,target-total))
         while remaining and total<target:
-            r=max(remaining,key=lambda r:(score(r),r["id"]))
+            r=max(remaining,key=lambda r:(not r.get("quality",{}).get("audio_sr_candidate",False),score(r),r["id"]))
             remaining.remove(r)
             counts.update(r.get("coverage_features",{}))
             total+=r["seconds"]
             picked.append({"group":"waveform","id":r["id"],"seconds":r["seconds"],
-                           "similarity":None,"exclusion_margin":None})
+                           "similarity":None,"exclusion_margin":None,"audio_sr":r.get("quality",{}).get("audio_sr_candidate",False),"original_sample_rate":r.get("quality",{}).get("sample_rate")})
         return picked,[{"group":"waveform","language":"all","description":"Clean native-rate waveform and measured pitch/level coverage",
                         "target_seconds":target,"allocated_target_seconds":target,"selected_seconds":total,
                         "missing_seconds":max(0,target-total)}]
