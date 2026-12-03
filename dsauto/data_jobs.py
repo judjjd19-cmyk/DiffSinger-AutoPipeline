@@ -1,0 +1,43 @@
+"""Journaled native DATA preparation jobs only. No training or inference endpoints."""
+import time
+from urllib.parse import quote
+import requests
+from .core import read, write
+
+def get_retry(client,uri):
+    for attempt in range(3):
+        try:
+            return client.get(uri)
+        except (requests.ConnectionError,requests.Timeout):
+            if attempt==2: raise
+        except requests.HTTPError as exc:
+            if exc.response.status_code not in (429,502,503,504) or attempt==2: raise
+        time.sleep(2**attempt)
+
+def job(client,path,endpoint,body):
+    if endpoint not in ("/training/dataset/prepare","/training/dataset/build"):
+        raise ValueError("Only data preparation endpoints are supported")
+    # Preparation jobs are not covered by upstream run idempotency.
+    if path.exists():
+        state=read(path)
+        if state["request"]!=body or state["endpoint"]!=endpoint:
+            raise ValueError("Job request differs from journal")
+        if state.get("terminal"):
+            return state["terminal"]
+        if not state.get("id"):
+            # A lost reply may have queued the operation. Do not blindly duplicate it.
+            return {"status":"uncertain","reason":"Inspect upstream job history and record its ID in the journal"}
+        result=get_retry(client,"/jobs/"+quote(state["id"],safe=""))
+    else:
+        write(path,{"endpoint":endpoint,"request":body})
+        result=client.post(endpoint,body)
+        ident=result.get("id")
+        if not ident:
+            raise RuntimeError("No upstream job ID; submission retained as uncertain")
+        write(path,{"endpoint":endpoint,"request":body,"id":ident})
+    if result.get("status") in ("done","failed","cancelled"):
+        state=read(path)
+        state["terminal"]=result
+        write(path,state)
+    return result
+
