@@ -38,6 +38,15 @@ Existing labels and cached audio analysis are reused. Missing phone/notes/F0 lab
 
 Default planner is Qwen3.5-9B NF4 on CUDA, or configure an OpenAI-compatible endpoint. Optional local RAG uses source-attributed technical notes and explicitly registered TXT/Markdown documents. User approval is never inferred by the LLM.
 
+## Optional audio super-resolution (Vocoder dataset only)
+Disabled by default. If needed, install the optional dependency into the existing Python environment:
+
+```sh
+pip install -e ".[audio-sr]"
+```
+
+Set `selection.audio_sr.enabled=true` and `target_rate=44100` or `48000`, or request this change in chat. Review displays the exact number and duration of restoration candidates before approval. Native recordings are preferred. Only supported mono 8/12/16/24 kHz inputs can be rescued from the low-rate filter; other source-quality rules remain in force. Unsupported sample rates (including 32 kHz) and stereo are not silently converted. If exact output rates are needed, set `selection.vocoder_sample_rates` to the requested rate. The optional restoration uses pretrained [UniverSR general audio](https://huggingface.co/woongzip1/universr-audio) (CC BY 4.0 weights, pinned MIT code) for inference to 48 kHz, followed by resampling if 44.1 kHz was requested. No model training or vocoder selection occurs. Original copies are stored in originals/, restored data in wavs/, and provenance in restoration/ and dataset.json. The generated high frequencies are not genuine recorded bandwidth. Original and derivative count as one recording and share a split. No GPU quality guarantee is implied.
+
 ## Optional data utilities
 ```sh
 dsauto plan project.json
