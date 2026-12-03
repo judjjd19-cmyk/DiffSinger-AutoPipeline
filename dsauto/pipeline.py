@@ -158,6 +158,8 @@ def advance(cfg,start=False,refresh=False):
         plan(c,False)
         selection=select(c)
         evidence=read(root/"selection_evidence.json")
+        if not evidence["records"] and evidence.get("errors"):
+            return save(root,{"status":"blocked_audio_analysis","analysis_errors":evidence["errors"],"action":"Repair the failed analysis backend before judging corpus adequacy"})
         readiness=evaluate(c,selection,evidence,roles)
         readiness["model_diagnostics"]=evaluate(c,selection,evidence,("acoustic","variance","vocoder"))["roles"]
         write(root/"data_readiness.json",readiness)
