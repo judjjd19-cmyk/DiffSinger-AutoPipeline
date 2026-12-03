@@ -94,10 +94,10 @@ def prepare_body(cfg,src,out,role="joint"):
     if w.get("refine_boundaries",False) and "refine" not in p and not p.get("segment_overrides"):
         p["refine"]={"model":"mrefiner-ru-v0.1.0","mode":"safe"}
     return {**p,"folder":src["folder"],"out_dir":str(out),"language":src["language"],
-            "extra_languages":[l for l in cfg["languages"] if l!=src["language"]],
+            "extra_languages":src.get("extra_languages",p.get("extra_languages",[])),
             "phonemizer_profiles":w.get("phonemizer_profiles",{}),
             "label_mode":p.get("label_mode","missing"),"label_model":p.get("label_model","auto"),
-            "segment":True,"max_length":p.get("max_length",15),"estimate_notes":role!="acoustic","write_ds":True,
+            "segment":p.get("segment",True),"max_length":p.get("max_length",15),"estimate_notes":role!="acoustic","write_ds":True,
             "f0_method":p.get("f0_method","auto"),"cache":"use"}
 
 
@@ -183,7 +183,7 @@ def advance(cfg,start=False,refresh=False):
                      "budget_hours":c["budget_hours"],"selection":c["selection"],
                      "audio":c.get("audio",{}),"quality":c.get("quality",{}),"restoration":c.get("restoration",{}),"llm":c.get("llm",{}),"technique":c.get("technique",{}),
                      "workflow":c.get("workflow",{}),"readiness":c.get("readiness",{}),
-                     "roles":roles,"pipeline":c.get("pipeline",{})})
+                     "roles":roles,"pipeline":c.get("pipeline",{}),"commercial":c.get("commercial",False),"mvt":c.get("mvt",{})})
     state=read(state_path) if state_path.exists() else None
     prior=read(root/"data_pipeline_report.json") if (root/"data_pipeline_report.json").exists() else {}
     if not start and state and state.get("started") and prior.get("status") in ("completed","needs_data_after_preparation","blocked_split","blocked_label_extraction","blocked_audio_sr","blocked_lyrics_alignment","blocked_preparation_model","blocked_preparation","blocked_empty_preparation","blocked_build","blocked_changed_sources"):
