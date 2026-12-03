@@ -8,7 +8,7 @@ def run_project(cfg,start=False,loop=False,refresh=False):
     result=advance(cfg,start,refresh)
     while start and loop and result.get("status") in RUNNING:
         print(json.dumps({"status":result["status"],"model":result.get("model"),"role":result.get("role")},ensure_ascii=False),flush=True)
-        time.sleep(max(5,min(120,int(cfg.get("optimization",{}).get("poll_seconds",30)))))
+        time.sleep(max(5,min(120,int(cfg.get("pipeline",{}).get("poll_seconds",30)))))
         result=advance(cfg,True)
     return result
 
