@@ -26,10 +26,6 @@
   "sources": [],
   "commercial": false,
   "workflow": {
-    "name": "voice",
-    "prototype": false,
-    "prototype_steps": 200,
-    "export": true,
     "preparation": {
       "label_model": "auto",
       "label_mode": "missing",
@@ -38,22 +34,18 @@
       "f0_method": "auto",
       "cache": "use"
     },
-    "pipeline": {},
     "phonemizer_profiles": {}
-  },
-  "optimization": {
-    "trial_budget": 10,
-    "trial_steps": 2000,
-    "seed": 42,
-    "recovery_attempts": 2,
-    "export": true,
-    "poll_seconds": 30
   },
   "technique": {
     "min_macro_f1": 0.65
   },
   "pipeline": {
-    "shared_corpus": true
+    "roles": [
+      "acoustic",
+      "variance",
+      "vocoder"
+    ],
+    "poll_seconds": 30
   },
   "readiness": {
     "min_goal_fraction": 0.8,
@@ -70,5 +62,13 @@
     "dnsmos": false,
     "min_source_sample_rate": 32000,
     "device": "auto"
+  },
+  "selection": {
+    "role_hours": {},
+    "vocoder_sample_rates": []
+  },
+  "rag": {
+    "enabled": true,
+    "documents": []
   }
 }
