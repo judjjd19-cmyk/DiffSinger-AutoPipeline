@@ -161,6 +161,11 @@ def advance(cfg,start=False,refresh=False):
         readiness=evaluate(c,selection,evidence,roles)
         readiness["model_diagnostics"]=evaluate(c,selection,evidence,("acoustic","variance","vocoder"))["roles"]
         write(root/"data_readiness.json",readiness)
+        quality=read(root/"quality_report.json")
+        required=[name for name,flag in (("singmos",c.get("quality",{}).get("require_singmos",True)),("speaker",c.get("quality",{}).get("require_speaker",True))) if flag]
+        unavailable=[name for name in required if quality["models"].get(name)=="disabled" or (isinstance(quality["models"].get(name),dict) and quality["models"][name]["total"]>0 and quality["models"][name]["scored"]==0)]
+        if unavailable:
+            return save(root,{"status":"blocked_quality_backend","models":unavailable,"quality_errors":quality["errors"],"action":"Install or repair the configured specialist evaluators; do not acquire new audio solely because evaluation failed"})
         if readiness["status"]!="ready_for_preparation":
             return save(root,{"status":"needs_data","target_speaker":target,"readiness":readiness})
         if not start:
