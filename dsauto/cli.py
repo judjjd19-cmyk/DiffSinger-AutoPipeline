@@ -44,7 +44,7 @@ def main():
         from .experiments import tune
         result = tune(cfg,args.start)
     elif args.command=="decide":
-        from .experiments import decide
+        from .experiments import act
         from .mvt import Toolkit
         from .core import work, write
         from urllib.parse import quote
@@ -52,7 +52,7 @@ def main():
             p.error("decide requires --run-id")
         client = Toolkit(cfg)
         run = client.get("/training/runs/"+quote(args.run_id,safe=""))
-        result = decide(cfg,args.role,run)
+        result = act(cfg,args.role,run,args.start)
         write(work(cfg)/"decision.json",result)
     else:
         from .mvt import status
