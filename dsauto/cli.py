@@ -5,16 +5,31 @@ from .core import load_config,current_plan
 def run_project(cfg,start=False,loop=False,refresh=False):
     from .pipeline import advance, RUNNING
     import time
-    result=advance(cfg,start,refresh)
+    from .core import work,write,read
+    import traceback
+    def step(begin,refresh_plan=False):
+        try:
+            return advance(cfg,begin,refresh_plan)
+        except Exception as exc:
+            root=work(cfg)
+            state=root/"data_pipeline_state.json"
+            started=state.exists() and read(state).get("started",False)
+            # Preserve approval and jobs. An exception is not proof that an
+            # upstream job stopped. Save its real traceback for explicit resume.
+            result={"status":"interrupted_data_pipeline","error_type":type(exc).__name__,
+                    "reason":str(exc),"traceback":traceback.format_exc(),"started":started}
+            write(root/"data_pipeline_report.json",result)
+            return result
+    result=step(start,refresh)
     while start and loop and result.get("status") in RUNNING:
         print(json.dumps({"status":result["status"],"model":result.get("model"),"role":result.get("role")},ensure_ascii=False),flush=True)
         time.sleep(max(5,min(120,int(cfg.get("pipeline",{}).get("poll_seconds",30)))))
-        result=advance(cfg,True)
+        result=step(True)
     return result
 
 def interactive(base):
     from .conversation import chat, effective_config, approve
-    print("Discuss the voice and dataset goal. /review = analyze data, /approve REVIEW_ID = approve and run, /quit = exit.")
+    print("Discuss the voice and dataset goal. /review = analyze data, /approve REVIEW_ID = approve and run, /resume = resume the approved run, /quit = exit.")
     while True:
         try:
             message=input("You: ").strip()
@@ -28,10 +43,14 @@ def interactive(base):
             if message=="/review":
                 result=run_project(effective_config(base))
                 print(json.dumps(result,ensure_ascii=False,indent=2))
+            elif message=="/resume":
+                result=run_project(effective_config(base),True,True)
+                print(json.dumps(result,ensure_ascii=False,indent=2))
             elif message.startswith("/approve "):
                 cfg=effective_config(base)
                 print(json.dumps(approve(cfg,message.split(maxsplit=1)[1]),ensure_ascii=False))
-                return run_project(cfg,True,True)
+                result=run_project(cfg,True,True)
+                print(json.dumps(result,ensure_ascii=False,indent=2))
             elif message=="/approve":
                 print("Use /approve followed by the exact review_id from /review.")
             else:
@@ -80,6 +99,8 @@ def main():
         result = acquire(cfg)
     elif args.command=="select":
         from .select import select
+        from .pipeline import target_config
+        cfg,_=target_config(cfg)
         result = select(cfg)
     elif args.command=="gaps":
         from .feedback import gaps
@@ -92,7 +113,7 @@ def main():
         report=work(cfg)/"data_pipeline_report.json"
         result=read(report) if report.exists() else {"status":"not_started"}
     print(json.dumps(result,ensure_ascii=False,indent=2))
-    if isinstance(result,dict) and (str(result.get("status","")).startswith("blocked_") or result.get("status")=="awaiting_approval"):
+    if isinstance(result,dict) and (str(result.get("status","")).startswith("blocked_") or result.get("status") in ("awaiting_approval","uncertain_native_job","interrupted_data_pipeline")):
         raise SystemExit(1)
 
 if __name__=="__main__":
