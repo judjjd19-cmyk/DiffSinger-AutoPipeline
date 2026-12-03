@@ -1,0 +1,103 @@
+"""Opt-in source restoration before data selection, using upstream separation APIs."""
+import shutil
+import subprocess
+import time
+from pathlib import Path
+from .core import digest, file_hash, read, write, work
+from .mvt import Toolkit
+from .data_jobs import job
+
+ACTIONS=("separate","dereverb","denoise","declip")
+def options(cfg):
+    raw=cfg.get("restoration",{})
+    if not isinstance(raw,dict): raise ValueError("restoration must be an object")
+    return {"separate":False,"dereverb":False,"denoise":False,"declip":False,
+            "separation_model":"auto","dereverb_model":"separation-dereverb-echo",**raw}
+
+def separation(client,src,out,model,stem,sr):
+    body={"input":{"items":[{"path":str(src),"name":out.stem}]},"model":model,
+          "stems":[stem],"output_format":"wav","output_dir":str(out.parent/"stems"),"sample_rate":sr}
+    journal=out.with_suffix(".job.json")
+    response=job(client,journal,"/separate",body)
+    while response["status"] in ("queued","running"):
+        time.sleep(5)
+        response=job(client,journal,"/separate",body)
+    if response["status"]!="done":
+        raise RuntimeError("Separation job failed: "+str(response))
+    item=response["result"]["items"][0]
+    files=item.get("files",{})
+    candidates=[v for k,v in files.items() if stem==k or stem in k]
+    if not item.get("ok") or len(candidates)!=1 or not Path(candidates[0]).is_file():
+        raise RuntimeError("Requested stem not produced: "+str(item))
+    shutil.copy2(candidates[0],out)
+
+def clean_signal(src,out,action):
+    import soundfile as sf
+    import numpy as np
+    if action=="denoise":
+        import noisereduce as nr
+        audio,sr=sf.read(src,dtype="float32",always_2d=True)
+        # Moderate nonstationary spectral suppression; not applied to clean sources.
+        clean=nr.reduce_noise(y=audio.T,sr=sr,stationary=False,prop_decrease=.5,n_jobs=1).T
+        sf.write(out,clean,sr,subtype="FLOAT")
+    else:
+        exe=shutil.which("ffmpeg")
+        if not exe: raise RuntimeError("FFmpeg with adeclip is required for explicit declipping")
+        subprocess.run([exe,"-nostdin","-y","-loglevel","error","-i",str(src),"-af","adeclip","-c:a","pcm_f32le",str(out)],check=True)
+
+def process(cfg,records):
+    import soundfile as sf
+    opts=options(cfg)
+    result=[];errors=[]
+    client=None
+    for rec in records:
+        requested=set(rec.get("restoration",[]))
+        if opts["separate"] and not rec["clean_vocal"]:
+            requested.add("separate")
+        actions=[a for a in ACTIONS if a in requested and opts[a]]
+        if not actions:
+            result.append(rec);continue
+        original=Path(rec["path"])
+        current=original
+        history=[]
+        try:
+            # A mixed recording is not a verified solo voice without vocal separation.
+            if not rec["clean_vocal"] and "separate" not in actions:
+                result.append(rec);continue
+            initial=sf.info(original)
+            for action in actions:
+                key=digest({"input":file_hash(current),"action":action,
+                            "options":opts,"revision":1})
+                folder=work(cfg)/"restoration"/key
+                folder.mkdir(parents=True,exist_ok=True)
+                dest=folder/"audio.wav";meta=folder/"result.json"
+                if meta.is_file() and dest.is_file() and read(meta).get("sha256")==file_hash(dest):
+                    item=read(meta)
+                else:
+                    if action in ("separate","dereverb"):
+                        if client is None: client=Toolkit(cfg)
+                        model=opts["separation_model"] if action=="separate" else opts["dereverb_model"]
+                        separation(client,current,dest,model,"vocals" if action=="separate" else "no_reverb",sf.info(current).samplerate)
+                    else:
+                        clean_signal(current,dest,action)
+                    info=sf.info(dest)
+                    item={"action":action,"input_sha256":file_hash(current),"sha256":file_hash(dest),
+                          "sample_rate":info.samplerate,"seconds":info.duration}
+                    write(meta,item)
+                history.append(item)
+                current=dest
+            info=sf.info(current)
+            # Separation is not proof of native bandwidth or isolated lead identity.
+            # Avoid silently promoting upsampled recordings to native high-rate data.
+            derivative={**rec,"id":file_hash(current),"path":str(current),"original_id":rec["id"],
+                        "original_path":str(original),"original_sample_rate":initial.samplerate,
+                        "clean_vocal":rec["clean_vocal"] or "separate" in actions,
+                        "restoration_history":history,
+                        "label_source":str(original) if abs(info.duration-initial.duration)<=.02 else None}
+            result.append(derivative)
+        except Exception as exc:
+            errors.append({"id":rec["id"],"path":rec["path"],"stage":"restoration","error":str(exc)})
+            # Preserve already usable clean originals; mixed failures remain ineligible.
+            result.append(rec)
+    write(work(cfg)/"restoration_report.json",{"errors":errors,"restored":[{"id":r["id"],"original_id":r["original_id"],"history":r["restoration_history"]} for r in result if "original_id" in r]})
+    return result,errors
