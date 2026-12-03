@@ -109,4 +109,8 @@ def final_spec(spec,point,folder,steps=None):
         if type(steps) is not int or steps<1:
             raise ValueError("final_steps must be positive integer")
         over["max_updates"]=steps
+        # A shortened full run must have a validation interval within its budget.
+        native_intervals={"small":2000,"medium":4000,"large":4000}
+        interval=native_intervals.get(cfg["preset"].get("size","medium"),4000)
+        over["val_check_interval"]=min(steps,interval)
     return out
