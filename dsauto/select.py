@@ -104,6 +104,8 @@ def allocate(records,groups,exclusions,role,settings):
 
 def copy_checked(src,dst,expected=None):
     dst.parent.mkdir(parents=True,exist_ok=True)
+    if dst.is_file() and file_hash(dst)==(expected or file_hash(src)):
+        return
     tmp = dst.with_name(dst.name+".tmp")
     shutil.copy2(src,tmp)
     if expected and file_hash(tmp)!=expected:
@@ -118,25 +120,23 @@ def stage(cfg,role,picked,records):
     selected = []
     for item in picked:
         r = lookup[item["id"]]
-        p = Path(r.get("label_source") or r["path"])
-        sidecars = [p.with_suffix(ext) for ext in (".txt",".lab",".TextGrid",".textgrid",".ds")]
-        sidecars += [p.parent.parent/d/p.with_suffix(ext).name for d,ext in (("htk",".lab"),("textgrid",".TextGrid"),("ds",".ds"))]
+        label_source=r.get("label_source",r["path"])
+        p=Path(label_source) if label_source else None
+        lyrics=Path(r.get("lyrics_source",r["path"])).with_suffix(".txt")
+        sidecars=[lyrics] if lyrics.is_file() else []
+        if p is not None:
+            sidecars += [p.with_suffix(ext) for ext in (".lab",".TextGrid",".textgrid",".ds")]
+            sidecars += [p.parent.parent/d/p.with_suffix(ext).name for d,ext in (("htk",".lab"),("textgrid",".TextGrid"),("ds",".ds"))]
         sidecars = list(dict.fromkeys(s for s in sidecars if s.is_file()))
         if role=="vocoder":
             sidecars=[]
-        csvs = [] if role=="vocoder" else [p.parent/"transcriptions.csv",p.parent.parent/"transcriptions.csv"]
+        csvs = [] if role=="vocoder" or p is None else [p.parent/"transcriptions.csv",p.parent.parent/"transcriptions.csv"]
         csvs = list(dict.fromkeys(s for s in csvs if s.is_file()))
         selected.append((r,sidecars,csvs))
     key = digest([{"id":r["id"],"speaker":r["speaker"],"language":r["language"],"clean":r["clean_vocal"],"license":r["license_evidence"],
-                   "sidecars":[(str(s),file_hash(s)) for s in sidecars+csvs]} for r,sidecars,csvs in selected])
+                   "source":r["source"],"sidecars":[(str(s),file_hash(s)) for s in sidecars+csvs]} for r,sidecars,csvs in selected])
     root = root/key
     manifest = root/"manifest.json"
-    if manifest.exists():
-        existing = read(manifest)
-        expected={r["id"]+Path(r["path"]).suffix.lower() for r,_,_ in selected}
-        found={p.name for src in existing for p in Path(src["folder"]).iterdir() if p.is_file() and p.suffix.lower() in (".wav",".flac")} if all(Path(src["folder"]).is_dir() for src in existing) else set()
-        if expected==found and all(src.get("license") for src in existing):
-            return existing
     groups = {}
     for r,sidecars,csvs in selected:
         p = Path(r["path"])
@@ -151,8 +151,6 @@ def stage(cfg,role,picked,records):
         for side in sidecars:
             suffix = side.suffix
             target = folder/(new_name+suffix)
-            if target.exists() and file_hash(target)!=file_hash(side):
-                raise ValueError("Conflicting sidecar labels: "+str(p))
             copy_checked(side,target)
         matched = []
         for cs in csvs:
