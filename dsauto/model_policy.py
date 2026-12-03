@@ -13,7 +13,13 @@ POLICIES={
 
 def settings_for(cfg,role):
     common=cfg.get("selection",{})
-    return {**POLICIES[role],**common,**common.get("by_role",{}).get(role,{})}
+    merged={**POLICIES[role],**common,**common.get("by_role",{}).get(role,{})}
+    # Role-specific scoring must not override the approved source identity or
+    # the clean-waveform contract imposed by target_config.
+    for key in ("target_speaker","require_clean_vocal","pcm_only"):
+        if key in common:
+            merged[key]=common[key]
+    return merged
 
 def groups_for(cfg,plan,role):
     # Independent duration budgets, expressed in actual audio hours; no universal ratio.
