@@ -175,17 +175,17 @@ def advance(cfg,start=False,refresh=False):
                      "roles":roles,"pipeline":c.get("pipeline",{})})
     state=read(state_path) if state_path.exists() else None
     prior=read(root/"data_pipeline_report.json") if (root/"data_pipeline_report.json").exists() else {}
-    if not start and state and state.get("started") and prior.get("status") in ("completed","needs_data_after_preparation","blocked_split","blocked_label_extraction","blocked_audio_sr","blocked_lyrics_alignment"):
+    if not start and state and state.get("started") and prior.get("status") in ("completed","needs_data_after_preparation","blocked_split","blocked_label_extraction","blocked_audio_sr","blocked_lyrics_alignment","blocked_preparation_model","blocked_preparation","blocked_empty_preparation","blocked_build","blocked_changed_sources"):
         state=None
     if state and state["identity"]!=identity and state.get("started"):
         prior=read(root/"data_pipeline_report.json") if (root/"data_pipeline_report.json").exists() else {}
-        if prior.get("status") in ("completed","needs_data_after_preparation","blocked_split","blocked_label_extraction","blocked_audio_sr","blocked_lyrics_alignment"):
+        if prior.get("status") in ("completed","needs_data_after_preparation","blocked_split","blocked_label_extraction","blocked_audio_sr","blocked_lyrics_alignment","blocked_preparation_model","blocked_preparation","blocked_empty_preparation","blocked_build","blocked_changed_sources"):
             state=None
         else:
             return {"status":"blocked_changed_configuration","action":"Use a new work_dir for a changed active data preparation project"}
     if refresh and state and state.get("started"):
         prior=read(root/"data_pipeline_report.json") if (root/"data_pipeline_report.json").exists() else {}
-        if prior.get("status") not in ("completed","needs_data_after_preparation","blocked_split","blocked_label_extraction","blocked_audio_sr","blocked_lyrics_alignment"):
+        if prior.get("status") not in ("completed","needs_data_after_preparation","blocked_split","blocked_label_extraction","blocked_audio_sr","blocked_lyrics_alignment","blocked_preparation_model","blocked_preparation","blocked_empty_preparation","blocked_build","blocked_changed_sources"):
             return {"status":"blocked_active_refresh","action":"Use a new work_dir to replace the corpus of an active project"}
         state=None
     if not state or state["identity"]!=identity or not state.get("started"):
