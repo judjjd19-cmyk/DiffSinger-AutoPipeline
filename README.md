@@ -34,9 +34,34 @@ After approval, `dsauto run project.json --start --loop` resumes data preparatio
 
 The final output folder is recorded in work/data_pipeline_report.json, with a manifest.json and role-specific dataset directories. Dataset-config paths are relative to the output root; native dataset.json is retained for provenance. The user can choose any subset of the three roles in pipeline.roles. selection.role_hours overrides corpus-hour budgets by role, and selection.vocoder_sample_rates is optional (empty accepts original rates). The common minimum source sample-rate quality policy remains configurable.
 
-Existing labels and cached audio analysis are reused. Missing phone/notes/F0 labels are prepared by native mVocalToolkit (WFL-ASR, GAME, RMVPE). The data report distinguishes missing data from analyzer errors. CLAP style similarity, SingMOS and WavLM speaker similarity are evidence, not proof of exact singing technique or quality. Precise frame-level technique labels require additional annotation; the program does not fabricate them.
+Existing labels and cached audio analysis are reused. Missing phone/notes/F0 labels are prepared by native mVocalToolkit (WFL-ASR, GAME, RMVPE). The data report distinguishes missing data from analyzer errors. CLAP style similarity, SingMOS and WavLM speaker similarity are evidence, not proof of exact singing technique or quality. Only native DiffSinger input labels are delivered; arbitrary technique-class labels are not generated.
 
 Default planner is Qwen3.5-9B NF4 on CUDA, or configure an OpenAI-compatible endpoint. Optional local RAG uses source-attributed technical notes and explicitly registered TXT/Markdown documents. User approval is never inferred by the LLM.
+
+## Optional DiffSinger labels
+
+The default raw datasets include timed phonemes and F0. Variance also includes phoneme groups, notes, note durations and slurs. Specify optional fields separately for each role, in chat or configuration:
+
+```json
+{
+  "workflow": {
+    "optional_labels": {
+      "acoustic": ["energy", "breathiness", "tension"],
+      "variance": ["energy", "breathiness", "tension"]
+    }
+  }
+}
+```
+
+For continuous labels, install the additional dependency set in the existing environment:
+
+```sh
+pip install -e ".[labels]"
+```
+
+The code checks out the pinned official DiffSinger source (no training weights), imports its feature functions, and writes the actual curves and timestep fields into the final DS files. WORLD is the official alternative to the VR harmonic/noise separator; this preparation path deliberately uses WORLD to avoid a separate separator checkpoint. The feature grid is 44100 Hz / hop 512 / window 2048, with the upstream smoothing setting of 0.06 s. The source waveform is not overwritten. The variance binarizer can consume supplied curves with its prefer_ds option; the acoustic binarizer normally recomputes them from waveform. All four continuous curves can be stored as data, but the downstream energy/breathiness/voicing predictors are coupled and should not all be enabled simultaneously.
+
+The optional variance note_glide field preserves explicit source markings (none/up/down) only when note sequences and durations match unambiguously; missing score markings are reported rather than invented. It is written to both DS and the CSV read by the native variance binarizer. Key shift and speed are downstream augmentation controls, not extra raw labels. The reviewed plan includes required/optional fields, and label-report.json records extraction results and missing labels. Completed native preparation jobs and already extracted curves are reused on resume. There is no model training.
 
 ## Optional audio super-resolution (Vocoder dataset only)
 Disabled by default. If needed, install the optional dependency into the existing Python environment:
