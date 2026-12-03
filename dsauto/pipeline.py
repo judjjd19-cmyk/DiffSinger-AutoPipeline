@@ -78,6 +78,15 @@ def resolve_label_model(client,body):
     """Resolve the workflow-level auto alias against the native model catalog."""
     if body.get("label_mode")=="existing" or body.get("label_model") not in ("","auto",None):
         return body
+    if body.get("label_mode","missing")=="missing":
+        # The staged directory contains one audio per hash, with authoritative
+        # source sidecars in the same directory. No WFL download/catalog lookup
+        # is necessary if every recording already has timed labels.
+        from .coverage import phones_for
+        folder=Path(body["folder"])
+        files=[p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in (".wav",".flac")]
+        if files and all(phones_for(p) for p in files):
+            return {**body,"label_mode":"existing","label_model":""}
     codes={body["language"],*body.get("extra_languages",[])}
     models=client.get("/models?engine=wfl_asr")
     candidates=[m for m in models if m.get("engine")=="wfl_asr" and codes<=set(m.get("languages") or [])]
