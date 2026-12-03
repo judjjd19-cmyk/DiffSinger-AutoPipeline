@@ -83,9 +83,19 @@ def effective_config(cfg):
     changes={k:v for k,v in saved.get("model_settings",{}).items() if k in SETTINGS}
     if "role_hours" in changes:
         changes["role_hours"]={k:v for k,v in changes["role_hours"].items() if k!="joint"}
+    # Saved options for languages outside the current project are inactive,
+    # rather than causing every subsequent conversation turn to fail.
+    languages=set(result["languages"])
+    if "lyrics_alignment" in changes:
+        changes["lyrics_alignment"]={k:v for k,v in changes["lyrics_alignment"].items() if k in languages}
     result=apply_settings(result,changes)
+    workflow=result.get("workflow",{})
+    for key in ("lyrics_alignment","phonemizer_profiles","dictionaries"):
+        if key in workflow:
+            workflow[key]={k:v for k,v in workflow[key].items() if k in languages}
     if result["languages"]!=cfg["languages"]:
-        result["sources"]=[s for s in cfg.get("sources",[]) if s.get("language") in result["languages"]]
+        result["sources"]=[s for s in cfg.get("sources",[]) if s.get("language") in languages
+                           and set(s.get("extra_languages",[]))<=languages]
     return result
 
 def active(cfg):
@@ -152,7 +162,7 @@ def chat(base,message):
     if not isinstance(message,str) or not message.strip():
         raise ValueError("Enter a message")
     if active(base):
-        raise ValueError("Dataset production is active; finish it before changing the draft")
+        raise ValueError("Dataset production is active; resume it before changing the draft")
     state=session(base)
     cfg=effective_config(base)
     try:
@@ -176,14 +186,17 @@ def chat(base,message):
     if proposal is not None:
         if not isinstance(proposal,dict):
             raise ValueError("Invalid proposed project")
-        goal=proposal.get("goal"); languages=proposal.get("languages"); hours=proposal.get("budget_hours")
+        goal=proposal.get("goal",cfg["goal"]); languages=proposal.get("languages",cfg["languages"]); hours=proposal.get("budget_hours",cfg["budget_hours"])
         if not isinstance(goal,str) or not goal.strip():
             raise ValueError("Proposed goal is empty")
         if not isinstance(languages,list) or not languages or any(not isinstance(x,str) or not x or x!=x.lower().strip() or "/" in x or any(c.isspace() for c in x) for x in languages):
             raise ValueError("Use explicit lowercase language codes")
         if isinstance(hours,bool):
             raise ValueError("Invalid corpus hours")
-        hours=float(hours)
+        try:
+            hours=float(hours)
+        except (TypeError,ValueError,OverflowError) as exc:
+            raise ValueError("Invalid corpus hours") from exc
         if not math.isfinite(hours) or not 0<hours<=10000:
             raise ValueError("Invalid corpus hours")
         candidate={**cfg,"goal":goal.strip(),"languages":list(dict.fromkeys(languages)),"budget_hours":hours}
@@ -197,6 +210,10 @@ def chat(base,message):
         changes=proposal.get("model_settings",{})
         if not isinstance(changes,dict):
             raise ValueError("Invalid dataset settings")
+        # Remove inactive alignment settings from the proposed effective view.
+        if "lyrics_alignment" not in changes and candidate["languages"]!=cfg["languages"]:
+            candidate["workflow"]=copy.deepcopy(candidate.get("workflow",{}))
+            candidate["workflow"]["lyrics_alignment"]={k:v for k,v in candidate["workflow"].get("lyrics_alignment",{}).items() if k in candidate["languages"]}
         revised=apply_settings(candidate,changes)
         changed=fields(candidate)!=fields(cfg) or plan!=prior or model_settings(revised)!=model_settings(cfg)
         if changed:
