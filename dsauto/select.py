@@ -14,7 +14,8 @@ def allocate(records,groups,exclusions,role,settings):
             and r["near_clip_fraction"]<=float(settings.get("max_clip_fraction",0.03))
             and (not settings.get("require_clean_vocal",False) or r.get("clean_vocal"))
             and (not settings.get("target_speaker") or r.get("speaker")==settings["target_speaker"])
-            and (not settings.get("pcm_only",False) or Path(r["path"]).suffix.lower() in (".wav",".flac"))]
+            and (not settings.get("pcm_only",False) or Path(r["path"]).suffix.lower() in (".wav",".flac"))
+            and not r.get("quality",{}).get("exclusion_reasons")]
     if role == "vocoder":
         pool = [r for r in pool if r["clean_vocal"] and Path(r["path"]).suffix.lower() in (".wav",".flac")]
     available, feature_targets = inventory(pool,settings.get('target_phones'))
@@ -53,6 +54,11 @@ def allocate(records,groups,exclusions,role,settings):
                 rank += float(settings.get('coverage_weight',0.35))*gain(r,feature_counts,feature_targets)
                 if g["id"] in r.get("technique_scores",{}):
                     rank += float(settings.get("technique_weight",0.35))*r["technique_scores"][g["id"]]
+                q=r.get("quality",{})
+                if "singmos_mean" in q:
+                    rank += float(settings.get("quality_weight",0.15))*max(0,min(1,(q["singmos_mean"]-1)/4))
+                if q.get("review"):
+                    rank -= float(settings.get("quality_review_penalty",0.10))*len(q["review"])
                 candidates.append((rank,r["id"],r,score,margin))
             if candidates:
                 _,_,r,score,margin = max(candidates,key=lambda x:(x[0],x[1]))
@@ -145,15 +151,17 @@ def stage(cfg,role,picked,records):
 def select(cfg):
     plan = current_plan(cfg)
     records,errors = analyze(cfg,plan,scan(cfg))
+    from .quality import assess
+    records,quality_report=assess(cfg,records)
     records = enrich(records)
     from .technique import fit_and_score
     records,technique_report=fit_and_score(cfg,plan,records)
     write(work(cfg)/"selection_evidence.json",{"records":records,"errors":errors})
-    report = {"plan_key":plan["key"],"analysis_errors":errors,"technique":technique_report,"roles":{},"workflow_sources":{}}
+    report = {"plan_key":plan["key"],"analysis_errors":errors,"technique":technique_report,"quality":quality_report["models"],"roles":{},"workflow_sources":{}}
     for role in ("joint","acoustic","variance","vocoder"):
         picked,coverage = allocate(records,plan["groups"],plan["exclusions"],role,cfg.get("selection",{}))
         required = {"acoustic","variance"} if role == "joint" else {role}
-        eligible = [r for r in records if required <= set(r["roles"]) and (role != "vocoder" or r["clean_vocal"])]
+        eligible = [r for r in records if required <= set(r["roles"]) and not r.get("quality",{}).get("exclusion_reasons") and (role != "vocoder" or r["clean_vocal"])]
         avail, ft = inventory(eligible,cfg.get("selection",{}).get("target_phones"))
         report["roles"][role] = {"selected":picked,"coverage":coverage,"measured_coverage":summary(records,picked,ft,avail)}
         report["workflow_sources"][role] = stage(cfg,role,picked,records)
