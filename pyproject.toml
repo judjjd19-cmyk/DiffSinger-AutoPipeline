@@ -12,6 +12,8 @@ dependencies = ["requests>=2.31,<3"]
 llm = ["transformers>=4.48,<5", "torch>=2.4", "accelerate>=1"]
 audio = ["transformers>=4.48,<5", "torch>=2.4", "librosa>=0.10.2,<0.12", "soundfile>=0.12", "numpy>=1.26"]
 
+technique = ["scikit-learn>=1.3,<2", "librosa>=0.10.2,<0.12", "numpy>=1.26"]
+
 [project.scripts]
 dsauto = "dsauto.cli:main"
 
