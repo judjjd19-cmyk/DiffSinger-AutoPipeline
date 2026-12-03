@@ -48,6 +48,8 @@ def allocate(records,groups,exclusions,role,settings):
                 # Whole recording selection may overshoot; prefer duration fitting the budget.
                 rank = score - float(settings.get("exclusion_penalty",0.25))*max(0,neg-score) - 0.05*max(0,r["seconds"]-remaining)/max(remaining,1)
                 rank += float(settings.get('coverage_weight',0.35))*gain(r,feature_counts,feature_targets)
+                if g["id"] in r.get("technique_scores",{}):
+                    rank += float(settings.get("technique_weight",0.35))*r["technique_scores"][g["id"]]
                 candidates.append((rank,r["id"],r,score,margin))
             if candidates:
                 _,_,r,score,margin = max(candidates,key=lambda x:(x[0],x[1]))
@@ -141,7 +143,9 @@ def select(cfg):
     plan = current_plan(cfg)
     records,errors = analyze(cfg,plan,scan(cfg))
     records = enrich(records)
-    report = {"plan_key":plan["key"],"analysis_errors":errors,"roles":{},"workflow_sources":{}}
+    from .technique import fit_and_score
+    records,technique_report=fit_and_score(cfg,plan,records)
+    report = {"plan_key":plan["key"],"analysis_errors":errors,"technique":technique_report,"roles":{},"workflow_sources":{}}
     for role in ("joint","acoustic","variance","vocoder"):
         picked,coverage = allocate(records,plan["groups"],plan["exclusions"],role,cfg.get("selection",{}))
         required = {"acoustic","variance"} if role == "joint" else {role}
