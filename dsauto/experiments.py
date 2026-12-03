@@ -53,19 +53,6 @@ def evaluate_pair(reference,generated):
             "voicing_error":float(np.mean(va!=vb)),"reference_voiced_frames":int(va.sum()),
             "matched_voiced_frames":int(mask.sum()),"generated_clip_fraction":float(np.mean(np.abs(b)>=0.999))}
 
-def sample_pairs(samples):
-    # Toolkit RunInfo samples is step -> files; compare only gt_i/diff_i pairs at one step.
-    import re
-    pairs={}
-    if not isinstance(samples,dict):
-        return pairs
-    for entry in samples.values() if all(isinstance(v,str) for v in samples.values()) else samples if isinstance(samples,list) else []:
-        if isinstance(entry,str):
-            m=re.search(r"(gt|diff)_(\d+)\.wav$",Path(entry).name)
-            if m:
-                pairs.setdefault(m.group(2),{})[m.group(1)]=entry
-    return {i:x for i,x in pairs.items() if "gt" in x and "diff" in x}
-
 def assess(run,step):
     samples=run.get("samples",{})
     files=samples.get(str(step),samples.get(step,[])) if isinstance(samples,dict) else []
@@ -124,7 +111,7 @@ def choose(rows,kind):
 def tune(cfg,start=False):
     opts=cfg.get("tuning",{})
     root=work(cfg)
-    spec=read(opts["spec"])
+    spec=read(Path(opts["spec"]).expanduser().resolve())
     client=Toolkit(cfg)
     overlay=client.post("/training/overlay",spec)
     write(root/"tuning-overlay.json",overlay)
@@ -212,3 +199,28 @@ def decide(cfg,role,run):
     if not isinstance(run.get("val_loss"),(float,int)) or not math.isfinite(run["val_loss"]):
         return {"action":"collect_evaluation","reason":"No finite validation loss"}
     return {"action":"compare_trials","reason":"Coverage targets met; compare actual held-out loss/audio before choosing further training"}
+
+def act(cfg,role,run,start=False):
+    """Execute bounded safe actions; never restart failed training blindly."""
+    decision=decide(cfg,role,run)
+    if not start:
+        return decision
+    action=decision["action"]
+    if action=="resume_existing":
+        ident=run.get("id")
+        if not ident:
+            raise ValueError("Missing upstream run identity")
+        # User explicitly authorized the action via --start.
+        decision["result"]=Toolkit(cfg).post("/training/runs/"+quote(ident,safe="")+"/resume",{})
+    elif action=="rebalance_data":
+        from .select import select
+        from .feedback import search_gaps
+        decision["selection"]=select(cfg)["roles"][role]
+        decision["discovery"]=search_gaps(cfg)
+        decision["next"]="A changed corpus requires a new reviewed training run; do not resume incompatible binaries."
+    elif action in ("compare_trials","tune_learning_rate") and cfg.get("tuning",{}).get("spec"):
+        # Tuning creates fresh bounded trials, not arbitrary changes to an existing optimizer.
+        decision["experiment"]=tune(cfg,True)
+    elif action=="reduce_batch_resume":
+        decision["next"]="Native resources.oom_retries handles batch reduction during a registered run. Exhausted retries require review; no unchanged blind retry."
+    return decision
