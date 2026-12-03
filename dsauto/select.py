@@ -130,8 +130,8 @@ def stage(cfg,role,picked,records):
         lyrics=Path(r.get("lyrics_source",r["path"])).with_suffix(".txt")
         sidecars=[lyrics] if lyrics.is_file() else []
         if p is not None:
-            sidecars += [p.with_suffix(ext) for ext in (".lab",".TextGrid",".textgrid",".ds")]
-            sidecars += [base/d/p.with_suffix(ext).name for base in (p.parent,p.parent.parent) for d,ext in (("htk",".lab"),("textgrid",".TextGrid"),("ds",".ds"))]
+            sidecars += [p.with_suffix(ext) for ext in (".lab",".TextGrid",".textgrid",".ds",".json")]
+            sidecars += [base/d/p.with_suffix(ext).name for base in (p.parent,p.parent.parent) for d,ext in (("htk",".lab"),("textgrid",".TextGrid"),("ds",".ds"),("labels",".json"))]
         sidecars = list(dict.fromkeys(s for s in sidecars if s.is_file()))
         if role=="vocoder":
             sidecars=[]
