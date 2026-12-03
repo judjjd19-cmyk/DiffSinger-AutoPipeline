@@ -54,14 +54,18 @@ def allocate(records,groups,exclusions,role,settings):
         targets = adapt_targets(pool,groups,targets,feature_targets,settings)
     used = set()
     picked = []
+    language_counts=Counter()
+    minimum=int(settings.get("min_recordings_per_language",4))
     # Round robin by most underfilled relative target; avoid duplicate allocation.
     while True:
         choice = None
         for g in sorted(groups,key=lambda g:(totals[g["id"]]/targets[g["id"]] if targets[g["id"]] else 1,g["id"])):
             gid = g["id"]
-            if totals[gid]>=targets[gid]:
+            # Duration alone can be satisfied by one long file. Meet the existing
+            # independent-recording requirement with available eligible audio.
+            if totals[gid]>=targets[gid] and language_counts[g["language"]]>=minimum:
                 continue
-            remaining = targets[gid]-totals[gid]
+            remaining = max(0,targets[gid]-totals[gid])
             candidates = []
             for r in pool:
                 if r["id"] in used or r["language"] != g["language"]:
@@ -94,6 +98,7 @@ def allocate(records,groups,exclusions,role,settings):
             break
         gid,r,score,margin = choice
         used.add(r["id"])
+        language_counts[r["language"]]+=1
         feature_counts.update(r.get('coverage_features',{}))
         totals[gid]+=r["seconds"]
         picked.append({"group":gid,"id":r["id"],"seconds":r["seconds"],"similarity":score,"exclusion_margin":margin})
@@ -197,6 +202,7 @@ def select(cfg):
     report = {"plan_key":plan["key"],"analysis_errors":errors,"technique":technique_report,"quality":quality_report["models"],"roles":{},"workflow_sources":{}}
     for role in dict.fromkeys(cfg.get("pipeline",{}).get("roles",["acoustic","variance","vocoder"])):
         settings=settings_for(cfg,role)
+        settings["min_recordings_per_language"]=cfg.get("readiness",{}).get("min_recordings_per_language",4)
         role_rows=role_records(records,role,settings)
         picked,coverage = allocate(role_rows,groups_for(cfg,plan,role),plan["exclusions"],role,settings)
         required = {"acoustic","variance"} if role == "joint" else {role}
