@@ -38,6 +38,14 @@ Existing labels and cached audio analysis are reused. Missing phone/notes/F0 lab
 
 Default planner is Qwen3.5-9B NF4 on CUDA, or configure an OpenAI-compatible endpoint. Optional local RAG uses source-attributed technical notes and explicitly registered TXT/Markdown documents. User approval is never inferred by the LLM.
 
+## Optional source repair and annotation refinement
+
+Source repairs are opt-in. A review processes and evaluates the repair candidate, then freezes the selected derivative for approval. Original files remain untouched. Set `restoration.separate=true` to extract vocals from declared mixed recordings using the native mVocalToolkit separation API (BS-Roformer on NVIDIA, MDX on CPU, or a configured model). A single-speaker source declaration is still required; separation is not proof that backing singers are absent. To enable other repair operations, set their boolean in `restoration` and list the required actions in that source's `restoration` array (for example ["dereverb","denoise"]). Dereverb uses the native UVR DeEcho-DeReverb model. Denoise uses noisereduce (optional `pip install -e ".[restoration]"`), and declip uses FFmpeg's adeclip filter if available. Neither guarantees recovery of lost original samples. No indiscriminate repair of clean data. Repairs preserve original-rate provenance, and only the selected derivative is staged; cached derivatives and source timing labels are reused when durations match. Failed mixed-source extraction does not mark the mix as clean; errors are saved in restoration_report.json. The final manifest retains original and derivative hashes.
+
+Optional `workflow.refine_boundaries=true` enables native mRefinerModel safe mode during preparation, unless explicit manual cuts or refiner settings were supplied. It was trained on Russian singing, so cross-language correction is conservative and not a guarantee. For trusted user-supplied .txt lyrics without existing timed labels, set `workflow.lyrics_alignment` to language -> native catalog model ID (e.g. {"en":"sofa-en-tgm-v1.0.0"}). The native forced aligner runs before WFL-ASR; individual unsuccessful alignments fall back to native recognition. Timed annotations are preserved. Select matching phonemizer profiles for the chosen aligner. No claim that arbitrary phone identity errors are corrected automatically without reference text.
+
+Variance label reports contain measured phonemes/second, active articulation rate, median phone duration, breath/pause duration and note density from the final native labels. These are data diagnostics, not additional invented DiffSinger training labels or a rap classifier. Pure unpitched rap is not given fabricated pitch labels.
+
 ## Optional DiffSinger labels
 
 The default raw datasets include timed phonemes and F0. Variance also includes phoneme groups, notes, note durations and slurs. Specify optional fields separately for each role, in chat or configuration:
