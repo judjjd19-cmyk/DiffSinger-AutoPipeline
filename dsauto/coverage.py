@@ -81,3 +81,50 @@ def summary(records,picked,targets,available):
             "labeled_seconds":labeled,"speaker_seconds":dict(speakers),
             "pitch_feature_semantics":"sampled p10/p90 six-semitone bands",
             "phoneme_semantics":"observed HTK/CSV labels; missing labels are unknown, not zero phoneme coverage"}
+
+def adapt_targets(pool,groups,targets,feature_targets,settings):
+    """Allocate within each language based on best observed style, capacity and rare labels.
+    Keep at least a configurable fraction of original target if there is capacity.
+    Never transfer budget across languages or pretend the initial desired quota was met.
+    """
+    floor=float(settings.get("quota_floor",0.75))
+    if not 0<=floor<=1:
+        raise ValueError("quota_floor must be between zero and one")
+    out=dict(targets)
+    for lang in sorted({g["language"] for g in groups}):
+        gs=[g for g in groups if g["language"]==lang]
+        if len(gs)<2:
+            continue
+        rows=[r for r in pool if r["language"]==lang]
+        if not rows:
+            continue
+        capacities=Counter()
+        rare=Counter()
+        for r in rows:
+            g=max(gs,key=lambda g:r["scores"][g["audio_description"]])
+            score=r["scores"][g["audio_description"]]
+            if settings.get("min_similarity") is not None and score<float(settings["min_similarity"]):
+                continue
+            capacities[g["id"]]+=r["seconds"]
+            rare[g["id"]]+=gain(r,{},feature_targets)
+        total=sum(targets[g["id"]] for g in gs)
+        # Only redistribute the flexible budget, and only where evidence exists.
+        for g in gs:
+            k=g["id"]
+            out[k]=min(targets[k]*floor,capacities[k])
+        remain=total-sum(out[g["id"]] for g in gs)
+        while remain>0.01:
+            eligible=[g for g in gs if capacities[g["id"]]-out[g["id"]]>0.01]
+            if not eligible:
+                break
+            weights={g["id"]:max(1e-9,targets[g["id"]])*(1+min(1,rare[g["id"]]/max(1,capacities[g["id"]]/30))) for g in eligible}
+            denom=sum(weights.values())
+            delta=0
+            for g in eligible:
+                k=g["id"]
+                d=min(capacities[k]-out[k],remain*weights[k]/denom)
+                out[k]+=d;delta+=d
+            if delta<=0.01:
+                break
+            remain-=delta
+    return out
