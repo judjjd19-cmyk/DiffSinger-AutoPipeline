@@ -323,6 +323,18 @@ def advance(cfg,start=False,refresh=False):
                 return done("blocked_split",role=role,reason=str(exc))
             write(config_path,native)
         prepared[role]["config"]=str(config_path)
+        from .labels import prepare_labels
+        label_report=role_root/"label-report.json"
+        try:
+            labels=prepare_labels(c,role,read(config_path),sources,label_report)
+        except Exception as exc:
+            # Keep completed native preparation and builder outputs. A subsequent
+            # run resumes this label stage without downloading or relabeling audio.
+            return done("blocked_label_extraction",role=role,reason=str(exc),label_report=str(label_report))
+        prepared[role]["labels"]=labels
+        if labels["status"]!="complete":
+            return done("needs_data_after_preparation",role=role,labels=labels)
+        write(job_root/"datasets"/role/"label-report.json",labels)
     # Deliver only finished dataset directories and relative metadata.
     output=job_root/"datasets"
     manifest={"format":"dsauto-data-v1","goal":c["goal"],"languages":c["languages"],"roles":{}}
@@ -338,11 +350,13 @@ def advance(cfg,start=False,refresh=False):
         data_config={"datasets":[{**d,"raw_data_dir":relative(d["raw_data_dir"])} for d in native["datasets"]],
                      "dictionaries":{lang:relative(path) for lang,path in native.get("dictionaries",{}).items()},
                      "phonemizer_profiles":native.get("phonemizer_profiles",{}),
-                     "data_report":relative(native["data_report"])}
+                     "data_report":relative(native["data_report"]),
+                     "optional_labels":entry["labels"]["optional"],
+                     "label_report":role+"/label-report.json"}
         write(output/role/"dataset-config.json",data_config)
         # Native data report contains absolute source-machine paths; preserve the raw
         # report and add a portable dataset index alongside the final metadata.
         write(output/role/"data-index.json",{"datasets":data_config["datasets"],"dictionaries":data_config["dictionaries"],"files":entry["files"],"seconds":entry["seconds"],"phonemes":entry["phonemes"]})
-        manifest["roles"][role]={"folder":role,"config":role+"/dataset-config.json","files":entry["files"],"seconds":entry["seconds"]}
+        manifest["roles"][role]={"folder":role,"config":role+"/dataset-config.json","files":entry["files"],"seconds":entry["seconds"],"labels":entry["labels"]["optional"]}
     write(output/"manifest.json",manifest)
     return done("completed",output=str(output),manifest=manifest)
