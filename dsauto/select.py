@@ -19,7 +19,31 @@ def allocate(records,groups,exclusions,role,settings):
             and not r.get("quality",{}).get("exclusion_reasons")]
     if role == "vocoder":
         pool = [r for r in pool if r["clean_vocal"] and Path(r["path"]).suffix.lower() in (".wav",".flac")]
-    available, feature_targets = inventory(pool,None if role=="vocoder" else settings.get('target_phones'))
+    if role=="vocoder":
+        # Vocoders learn waveform reconstruction, not language or lyric categories.
+        available, targets = inventory(pool)
+        target=sum(g["target_seconds"] for g in groups)
+        counts=Counter(); picked=[]; total=0.0
+        remaining=list(pool)
+        def score(r):
+            q=r.get("quality",{})
+            quality=max(0,min(1,(q.get("singmos_mean",1)-1)/4))
+            return (float(settings["quality_weight"])*quality
+                    +float(settings["coverage_weight"])*gain(r,counts,targets)
+                    +extra_rank(r,role,settings)
+                    -float(settings.get("quality_review_penalty",.1))*len(q.get("review",[]))
+                    -.05*max(0,r["seconds"]-(target-total))/max(1,target-total))
+        while remaining and total<target:
+            r=max(remaining,key=lambda r:(score(r),r["id"]))
+            remaining.remove(r)
+            counts.update(r["coverage_features"])
+            total+=r["seconds"]
+            picked.append({"group":"waveform","id":r["id"],"seconds":r["seconds"],
+                           "similarity":None,"exclusion_margin":None})
+        return picked,[{"group":"waveform","language":"all","description":"Clean native-rate waveform and measured pitch/level coverage",
+                        "target_seconds":target,"allocated_target_seconds":target,"selected_seconds":total,
+                        "missing_seconds":max(0,target-total)}]
+    available, feature_targets = inventory(pool,settings.get('target_phones'))
     feature_counts = Counter()
     targets = {g["id"]:g["target_seconds"] for g in groups}
     totals = dict.fromkeys(targets,0.0)
