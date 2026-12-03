@@ -262,8 +262,8 @@ def optimize(cfg,start=False):
             return finish("blocked_resume" if row["resume"].get("status")=="blocked" else "resuming_trial",active_trial=i)
         if state!="done":
             row["failure_kind"]=failure(run)
-            if row["failure_kind"] in ("runtime","disk"):
-                return finish("blocked_runtime",reason=row["failure_kind"])
+            if row["failure_kind"] in ("runtime","disk","data"):
+                return finish("blocked_corpus" if row["failure_kind"]=="data" else "blocked_runtime",reason=row["failure_kind"])
             continue
         val=run.get("val_loss")
         if run.get("step")!=steps or run.get("val_step")!=steps or not isinstance(val,(int,float)) or not math.isfinite(val):
