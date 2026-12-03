@@ -1,0 +1,110 @@
+"""DiffSinger raw dataset labels only, using pinned upstream feature extractors."""
+import csv
+import json
+import math
+import os
+import subprocess
+import sys
+from pathlib import Path
+from .core import read, write, work
+
+REVISION="ba031f6f2f969373b49a926cf8b007e9ae48834f"
+UPSTREAM="https://github.com/openvpi/DiffSinger.git"
+CURVES=("energy","breathiness","voicing","tension")
+OPTIONAL=(*CURVES,"note_glide")
+BASE={"acoustic":["ph_seq","ph_dur","f0_seq","f0_timestep"],
+      "variance":["ph_seq","ph_dur","ph_num","note_seq","note_dur","note_slur","f0_seq","f0_timestep"]}
+
+def requested(cfg,role):
+    raw=cfg.get("workflow",{}).get("optional_labels",{})
+    if not isinstance(raw,dict) or set(raw)-{"acoustic","variance"}:
+        raise ValueError("optional_labels must map acoustic/variance to arrays")
+    values=raw.get(role,[])
+    if not isinstance(values,list) or any(x not in OPTIONAL for x in values):
+        raise ValueError("Unsupported DiffSinger label")
+    if role=="acoustic" and "note_glide" in values:
+        raise ValueError("note_glide is a variance score annotation")
+    return [x for x in OPTIONAL if x in values]
+
+def label_plan(cfg,roles):
+    return {r:{"required":BASE[r],"optional":requested(cfg,r)} for r in roles if r in BASE}
+
+def upstream(cfg):
+    # Only download source code, never weights or start a training task.
+    root=work(cfg)/"upstream"/("DiffSinger-"+REVISION)
+    if root.exists():
+        try:
+            head=subprocess.check_output(["git","-C",str(root),"rev-parse","HEAD"],text=True,stderr=subprocess.DEVNULL).strip()
+            if head==REVISION:
+                return root
+        except (OSError,subprocess.CalledProcessError):
+            pass
+    root.mkdir(parents=True,exist_ok=True)
+    subprocess.run(["git","-C",str(root),"init"],check=True)
+    subprocess.run(["git","-C",str(root),"fetch","--depth","1",UPSTREAM,REVISION],check=True)
+    subprocess.run(["git","-C",str(root),"checkout","--detach","FETCH_HEAD"],check=True)
+    return root
+
+def numeric(s):
+    return [float(x) for x in str(s).split()]
+
+def valid_curve(row,key):
+    try:
+        values=numeric(row[key]);dt=float(row[key+"_timestep"])
+        return bool(values) and math.isfinite(dt) and dt>0 and all(math.isfinite(v) for v in values)
+    except (KeyError,TypeError,ValueError):
+        return False
+
+def note_glide_for(row,source):
+    """Reuse a supplied score marking only when the note sequence and timing match."""
+    if not source or not source.is_file():
+        return None
+    entries=read(source)
+    if isinstance(entries,dict): entries=[entries]
+    if not isinstance(entries,list): return None
+    notes=str(row.get("note_seq","")).split()
+    durations=numeric(row.get("note_dur",""))
+    if not notes or len(notes)!=len(durations): return None
+    matches=[]
+    for seg in entries:
+        source_notes=str(seg.get("note_seq","")).split()
+        source_durations=numeric(seg.get("note_dur",""))
+        glides=str(seg.get("note_glide","")).split()
+        if len(source_notes)!=len(source_durations) or len(glides)!=len(source_notes): continue
+        if any(g not in ("none","up","down") for g in glides): continue
+        for i in range(len(source_notes)-len(notes)+1):
+            if source_notes[i:i+len(notes)]==notes and all(abs(x-y)<=.002 for x,y in zip(source_durations[i:i+len(notes)],durations)):
+                matches.append(glides[i:i+len(notes)])
+    if matches and all(x==matches[0] for x in matches):
+        return " ".join(matches[0])
+    return None
+
+def prepare_labels(cfg,role,native,sources,report_path):
+    fields=requested(cfg,role)
+    by_original={}
+    if "note_glide" in fields:
+        for src in sources:
+            for p in Path(src["folder"]).glob("*.ds"):
+                by_original[p.stem]=str(p)
+    tasks=[]
+    for dataset in native["datasets"]:
+        folder=Path(dataset["raw_data_dir"])
+        with (folder/"transcriptions.csv").open(encoding="utf-8-sig",newline="") as f:
+            for row in csv.DictReader(f):
+                name=row["name"]
+                audio=next((folder/"wavs"/(name+ext) for ext in (".wav",".flac") if (folder/"wavs"/(name+ext)).is_file()),None)
+                tasks.append({"name":name,"audio":str(audio) if audio else None,
+                              "ds":str(folder/"ds"/(name+".ds")),
+                              "source_ds":by_original.get(name.split("-",1)[0]),"csv":row})
+    # Optional extractors run in an isolated import namespace. The basic path
+    # needs no additional installation and reuses the native DS outputs.
+    payload={"role":role,"fields":fields,"tasks":tasks,"report":str(report_path),
+             "upstream":str(upstream(cfg)) if any(x in CURVES for x in fields) else None}
+    if payload["upstream"]:
+        request=report_path.with_suffix(".request.json")
+        write(request,payload)
+        subprocess.run([sys.executable,str(Path(__file__).with_name("label_worker.py")),str(request)],
+                       check=True)
+        return read(report_path)
+    from .label_worker import process
+    return process(payload)
