@@ -7,7 +7,7 @@ from .agent import SYSTEM, complete, extract_json, validate
 from .rag import retrieve
 
 FIELDS=("goal","languages","budget_hours")
-SETTINGS={"role_hours","roles","sample_rates"}
+SETTINGS={"role_hours","roles","sample_rates","audio_sr"}
 
 def fields(cfg):
     return {k:cfg[k] for k in FIELDS}
@@ -24,7 +24,8 @@ def session(cfg):
 def model_settings(cfg):
     return {"role_hours":cfg.get("selection",{}).get("role_hours",{}),
             "roles":cfg.get("pipeline",{}).get("roles",["acoustic","variance","vocoder"]),
-            "sample_rates":cfg.get("selection",{}).get("vocoder_sample_rates",[])}
+            "sample_rates":cfg.get("selection",{}).get("vocoder_sample_rates",[]),
+            "audio_sr":cfg.get("selection",{}).get("audio_sr",{"enabled":False,"target_rate":44100})}
 
 def apply_settings(cfg,changes):
     result=copy.deepcopy(cfg)
@@ -43,6 +44,13 @@ def apply_settings(cfg,changes):
             if not isinstance(value,list) or any(type(r) is not int or r<=0 for r in value):
                 raise ValueError("Specify original sample rates in Hz, or empty for any")
             result.setdefault("selection",{})["vocoder_sample_rates"]=value
+        elif key=="audio_sr":
+            if not isinstance(value,dict) or set(value)-{"enabled","target_rate"}:
+                raise ValueError("Specify audio_sr.enabled and target_rate only")
+            from .audio_sr import options
+            merged={**result.get("selection",{}).get("audio_sr",{}),**value}
+            options({"audio_sr":merged})
+            result.setdefault("selection",{})["audio_sr"]=merged
         else:
             raise ValueError("Unsupported dataset setting: "+key)
     return result
@@ -90,7 +98,7 @@ Answer in the user's language. Ask concise questions when necessary.
 Return one JSON object with reply (string) and proposal (null or object).
 Proposal fields: goal, languages (lowercase codes), budget_hours (actual corpus hours),
 plan (groups, search_queries, exclusions, rationale), and optional model_settings
-(role_hours for acoustic/variance/vocoder, roles array, sample_rates for original vocoder recordings).
+(role_hours for acoustic/variance/vocoder, roles array, sample_rates for original vocoder recordings, and audio_sr with enabled boolean and target_rate 44100 or 48000). Audio SR is opt-in, for mono 8/12/16/24 kHz selected vocoder data only; native recordings are preferred. Generated bandwidth is not original recorded information. Explain unsupported input rates. Never enable restoration unless the user requests it.
 Do not propose a vocoder architecture, base checkpoint, training run, optimizer,
 step count, model export or assembly. Preserve native sample rates unless a
 source-rate filter is explicitly requested. Never invent labels, measurements,
@@ -152,6 +160,8 @@ def chat(base,message):
             previous={k:v for k,v in state.get("model_settings",{}).items() if k in SETTINGS}
             if "role_hours" in changes:
                 changes={**changes,"role_hours":{**previous.get("role_hours",{}),**changes["role_hours"]}}
+            if "audio_sr" in changes:
+                changes={**changes,"audio_sr":{**previous.get("audio_sr",{}),**changes["audio_sr"]}}
             state["model_settings"]={**previous,**changes}
             state.pop("optimization",None)
             write(work(cfg)/"plan.json",plan)
@@ -172,6 +182,12 @@ def record_review(cfg,selection,readiness,roles):
                "preparation":{"acoustic":"phones, durations, F0, original audio",
                               "variance":"phones, durations, note groups, notes and F0",
                               "vocoder":"original clean waveforms with native sample rate and independent split"}}
+    if "vocoder" in roles:
+        selected=selection["roles"]["vocoder"]["selected"]
+        candidates=[p for p in selected if p.get("audio_sr")]
+        data_plan["audio_sr"]={"files":len(candidates),"seconds":sum(p["seconds"] for p in candidates),
+                               "original_rates":sorted({p["original_sample_rate"] for p in candidates}),
+                               "scope":"Optional AI bandwidth extension; original preserved, generated frequency content disclosed."}
     signatures={r:source_signature(selection["workflow_sources"][r]) for r in roles}
     item={"scope":"data-only-v1","config_key":digest(cfg),"plan_key":plan["key"],"plan":plan,
           "selection":selection,"readiness":readiness,"source_signatures":signatures,"data_plan":data_plan,"goal":fields(cfg)}
