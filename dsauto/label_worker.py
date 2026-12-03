@@ -58,7 +58,7 @@ def process(payload):
         sys.path.insert(0,payload["upstream"])
     report={"role":role,"required":BASE[role],"optional":fields,
             "source_revision":REVISION,"files":0,"complete":0,"missing":[],
-            "extracted":{},"reused":{}}
+            "extracted":{},"reused":{},"rhythm":[]}
     csv_updates={}
     for task in payload["tasks"]:
         path=Path(task["ds"])
@@ -110,6 +110,26 @@ def process(payload):
                         report["missing"].append({"file":task["name"],"fields":["note_glide"],"reason":"No unambiguous supplied score marking"})
                         continue
                 csv_updates.setdefault(path.parent.parent/"transcriptions.csv",{})[task["name"]]=row["note_glide"]
+            if role=="variance":
+                phones=str(row["ph_seq"]).split()
+                durations=numeric(row["ph_dur"])
+                active=[d for p,d in zip(phones,durations) if p not in ("SP","AP","sil","pau") and d>0]
+                # Derived measurements for selecting/reviewing rapid diction;
+                # not invented rap classes, lyric identities or training labels.
+                total=sum(durations)
+                breath=sum(d for p,d in zip(phones,durations) if p=="AP")
+                pause=sum(d for p,d in zip(phones,durations) if p=="SP")
+                notes=str(row.get("note_seq","")).split()
+                note_durations=numeric(row.get("note_dur",""))
+                voiced=sum(d for n,d in zip(notes,note_durations) if n.lower() not in ("rest","r","sp","ap"))
+                report["rhythm"].append({"file":task["name"],"phones":len(active),
+                    "phones_per_second":len(active)/max(total,1e-9),
+                    "articulation_phones_per_second":len(active)/max(sum(active),1e-9),
+                    "median_phone_ms":1000*sorted(active)[len(active)//2] if active else None,
+                    "breath_seconds":breath,"pause_seconds":pause,
+                    "note_events":sum(n.lower() not in ("rest","r","sp","ap") for n in notes),
+                    "note_seconds":voiced,
+                    "note_events_per_second":sum(n.lower() not in ("rest","r","sp","ap") for n in notes)/max(total,1e-9)})
             report["complete"]+=1
         except (OSError,ValueError,KeyError,TypeError) as exc:
             report["missing"].append({"file":task["name"],"reason":str(exc)})
