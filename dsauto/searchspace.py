@@ -102,7 +102,9 @@ def final_spec(spec,point,folder,steps=None):
     over.pop("lr",None)
     for k,v in point.items():
         assign(over,k,v)
-    # No trial-specific cap/retention settings leak into final training.
+    # Full native schedule, not an inherited short prototype cap.
+    over.pop("max_updates",None)
+    over.pop("val_check_interval",None)
     if steps is not None:
         if type(steps) is not int or steps<1:
             raise ValueError("final_steps must be positive integer")
