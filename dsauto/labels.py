@@ -57,9 +57,12 @@ def valid_curve(row,key):
 
 def note_glide_for(row,source):
     """Reuse a supplied score marking only when the note sequence and timing match."""
-    if not source or not source.is_file():
+    if isinstance(source,dict):
+        entries=[source]
+    elif source and source.is_file():
+        entries=read(source)
+    else:
         return None
-    entries=read(source)
     if isinstance(entries,dict): entries=[entries]
     if not isinstance(entries,list): return None
     notes=str(row.get("note_seq","")).split()
@@ -82,10 +85,17 @@ def note_glide_for(row,source):
 def prepare_labels(cfg,role,native,sources,report_path):
     fields=requested(cfg,role)
     by_original={}
+    source_csv={}
     if "note_glide" in fields:
         for src in sources:
             for p in Path(src["folder"]).glob("*.ds"):
                 by_original[p.stem]=str(p)
+            table=Path(src["folder"])/"transcriptions.csv"
+            if table.is_file():
+                with table.open(encoding="utf-8-sig",newline="") as stream:
+                    for row in csv.DictReader(stream):
+                        if row.get("note_glide"):
+                            source_csv[row["name"]]=row
     tasks=[]
     for dataset in native["datasets"]:
         folder=Path(dataset["raw_data_dir"])
@@ -95,7 +105,12 @@ def prepare_labels(cfg,role,native,sources,report_path):
                 audio=next((folder/"wavs"/(name+ext) for ext in (".wav",".flac") if (folder/"wavs"/(name+ext)).is_file()),None)
                 tasks.append({"name":name,"audio":str(audio) if audio else None,
                               "ds":str(folder/"ds"/(name+".ds")),
-                              "source_ds":by_original.get(name.split("-",1)[0]),"csv":row})
+                              "source_ds":by_original.get(name.split("-",1)[0]),
+                              "source_csv":source_csv.get(name.split("-",1)[0]),"csv":row})
+    if report_path.is_file():
+        previous=read(report_path)
+        if previous.get("status")=="complete" and previous.get("optional")==fields and previous.get("files")==len(tasks) and all(Path(t["ds"]).is_file() for t in tasks):
+            return previous
     # Optional extractors run in an isolated import namespace. The basic path
     # needs no additional installation and reuses the native DS outputs.
     payload={"role":role,"fields":fields,"tasks":tasks,"report":str(report_path),
@@ -103,8 +118,12 @@ def prepare_labels(cfg,role,native,sources,report_path):
     if payload["upstream"]:
         request=report_path.with_suffix(".request.json")
         write(request,payload)
-        subprocess.run([sys.executable,str(Path(__file__).with_name("label_worker.py")),str(request)],
-                       check=True)
+        log=report_path.with_suffix(".log")
+        with log.open("a",encoding="utf-8") as stream:
+            result=subprocess.run([sys.executable,"-u",str(Path(__file__).with_name("label_worker.py")),str(request)],stdout=stream,stderr=subprocess.STDOUT)
+        if result.returncode:
+            tail=log.read_text(encoding="utf-8",errors="replace")[-3000:]
+            raise RuntimeError("Official feature extraction failed; see "+str(log)+"\n"+tail)
         return read(report_path)
     from .label_worker import process
     return process(payload)
