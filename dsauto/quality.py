@@ -207,13 +207,13 @@ def assess(cfg,records):
             h=file_hash((mp.parent/item["path"]).resolve())
             if h in refs: raise ValueError("Duplicate lyrics reference")
             refs[h]=(item["language"],item["lyrics"])
-    phase("lyrics",bool(refs),lambda:asr_engine(settings),lambda r:refs.get(r["id"]))
+    phase("lyrics",bool(refs),lambda:asr_engine(settings),lambda r:refs.get(r.get("original_id",r["id"])))
     robust_outliers(rows,"singmos_p10")
     speaker_consistency(rows)
     for r in rows:
         q=r["quality"];has_embedding=bool(q.pop("speaker_embedding",None))
         reasons=[]
-        if q.get("sample_rate",0) and q["sample_rate"]<=int(settings.get("min_source_sample_rate",32000)):
+        if q.get("sample_rate",0) and min(q["sample_rate"],r.get("original_sample_rate",q["sample_rate"]))<=int(settings.get("min_source_sample_rate",32000)):
             reasons.append("source_sample_rate_below_policy")
         if q.get("native_clip_fraction",0)>float(cfg.get("selection",{}).get("max_clip_fraction",0.03)):
             reasons.append("native_channel_clipping")
