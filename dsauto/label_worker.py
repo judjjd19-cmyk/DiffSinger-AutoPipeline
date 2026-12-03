@@ -8,7 +8,7 @@ from pathlib import Path
 if __package__ in (None,""):
     sys.path.insert(0,str(Path(__file__).resolve().parent.parent))
 
-from dsauto.core import read,write
+from dsauto.core import read,write,digest,file_hash
 from dsauto.labels import BASE,CURVES,numeric,valid_curve,note_glide_for,same_durations,REVISION
 
 def extract(row,audio,fields,device=None,on_curve=None):
@@ -55,10 +55,25 @@ def extract(row,audio,fields,device=None,on_curve=None):
                 on_curve(field,row)
     return row
 
+def install_upstream_namespace(root):
+    # The official utils package initializer imports training_utils and
+    # Lightning even when only waveform features are needed. Load the
+    # original submodules in a dedicated worker without running that initializer.
+    import importlib
+    from importlib.machinery import ModuleSpec
+    from importlib.util import module_from_spec
+    root=Path(root)
+    sys.path.insert(0,str(root))
+    spec=ModuleSpec("utils",loader=None,is_package=True)
+    spec.submodule_search_locations=[str(root/"utils")]
+    package=module_from_spec(spec)
+    sys.modules["utils"]=package
+    package.hparams=importlib.import_module("utils.hparams").hparams
+
 def process(payload):
     fields=payload["fields"];role=payload["role"]
     if payload.get("upstream"):
-        sys.path.insert(0,payload["upstream"])
+        install_upstream_namespace(payload["upstream"])
     report={"role":role,"required":BASE[role],"optional":fields,
             "source_revision":REVISION,"files":0,"complete":0,"missing":[],
             "extracted":{},"reused":{},"rhythm":[],"unpitched_recordings":[],"pitched_recordings":0,"pitched_seconds":0.0}
@@ -115,12 +130,34 @@ def process(payload):
                 report["missing"].append({"file":task["name"],"fields":missing})
                 continue
             todo=[f for f in fields if f in CURVES and not valid_curve(row,f)]
+            shared=None
+            if todo and payload.get("curve_cache"):
+                # Same waveform, F0 track and exact phone-duration grid imply
+                # identical requested upstream feature extraction parameters.
+                audio_hash=task.get("audio_sha256") or file_hash(task["audio"])
+                key=digest({"revision":REVISION,"algorithm":"world","sr":44100,"hop":512,"win":2048,
+                            "smoothing":.06,"audio":audio_hash,"f0":numeric(row["f0_seq"]),
+                            "f0_timestep":float(row["f0_timestep"]),"durations":numeric(row["ph_dur"])})
+                shared=Path(payload["curve_cache"])/key
+                for f in todo:
+                    cache_file=shared/(f+".json")
+                    if cache_file.is_file():
+                        cached=read(cache_file)
+                        if valid_curve(cached,f):
+                            row[f]=cached[f]
+                            row[f+"_timestep"]=cached[f+"_timestep"]
+                remaining=[f for f in todo if not valid_curve(row,f)]
+                if len(remaining)!=len(todo):
+                    write(path,[row])
+                todo=remaining
             for f in fields:
                 if f in CURVES and f not in todo:
                     report["reused"][f]=report["reused"].get(f,0)+1
             if todo:
                 def save_curve(field,updated):
                     write(path,[updated])
+                    if shared is not None:
+                        write(shared/(field+".json"),{field:updated[field],field+"_timestep":updated[field+"_timestep"]})
                     report["extracted"][field]=report["extracted"].get(field,0)+1
                 retry_cpu=False
                 try:
