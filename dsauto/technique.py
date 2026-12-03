@@ -21,7 +21,7 @@ def annotated_scores(cfg,plan,records):
             continue
         h=file_hash((manifest.parent/item["path"]).resolve())
         labels.setdefault(h,set()).add(item["group"])
-    rows=[{**r,"technique_scores":{g:1.0 for g in sorted(labels[r["id"]])}}
-          if r["id"] in labels else r for r in records]
-    return rows,{"status":"annotated","matched":sum(r["id"] in labels for r in records),
+    rows=[{**r,"technique_scores":{g:1.0 for g in sorted(labels[r.get("original_id",r["id"])])}}
+          if r.get("original_id",r["id"]) in labels else r for r in records]
+    return rows,{"status":"annotated","matched":sum(r.get("original_id",r["id"]) in labels for r in records),
                  "scope":"Human-supplied labels only; unlabeled recordings use approximate audio-text similarity"}
