@@ -15,13 +15,24 @@ Run the toolkit on the same machine (or shared filesystem). Install and start it
 Copy example.json outside the repository, edit the natural-language goal and register authorized source folders. Use clean isolated WAV/FLAC with identified speaker and language; specify target_speaker when several speakers are registered. No character-specific defaults. No automatic external audio collection.
 
 ```sh
-dsauto run project.json                 # assess data and list actionable gaps; no training
-dsauto run project.json --start --loop  # proceed when ready, otherwise report gaps
+dsauto chat project.json                  # interactive discussion; no training
+# In chat: /review to analyze supplied audio and display the plan and review_id.
+# In chat: /approve REVIEW_ID to approve that exact review and run automatically.
 ```
+
+For notebooks or non-interactive environments use one-shot commands:
+
+```sh
+dsauto chat project.json --message "Describe or revise the intended voice"
+dsauto review project.json                 # actual analysis, readiness and training plan
+dsauto approve project.json --review-id REVIEW_ID --start --loop
+```
+
+`review` is also available as `run project.json` without `--start`. `approve` without `--start` saves the approval; `run project.json --start --loop` then executes it. New integrated runs require explicit approval of the reviewed plan and staged corpus. Previously started projects can resume with `run --start --loop` without a new approval. Conversation, reviewed selection and approval are saved under work_dir as `conversation.json`, `review.json`, and `approval.json`. A revised plan or fresh review invalidates the old approval. Training uses the reviewed selection, not a fresh LLM decision. The registered sources and permission fields cannot be changed by the model. The standalone low-level workflow/optimize commands are manual interfaces, separate from this integrated approval path.
 
 The agent generates a plan, analyzes/allocates supplied audio, reports readiness for each model, and starts native preparation only after the requested corpus passes the configurable readiness policy. The defaults are 80% of each provisional goal-group duration and four distinct recordings per language, not universal research-backed thresholds. Missing source labels trigger native labeling rather than automatic rejection. The native dataset builder produces actual labels/dictionaries and data reports; the agent checks retained audio and explicit target phonemes, freezes holdout by **original recording**, generates the native training specs, runs both acoustic and variance optimization, evaluates/exports, then uses checked upstream component assembly. No prepared run-spec JSON or manual intermediate commands are required for the integrated flow. Native variance inference uses a generated held-out DS case when the necessary note/phoneme/target tracks exist; otherwise the report discloses native-loss-only evaluation. Set readiness.require_variance_render=true to block this fallback.
 
-Read work/data_readiness.json for missing language/style recordings, seconds and rejected files; work/pipeline_report.json for preparation, training and export outcomes. When data is insufficient before training, add recordings to the registered folders and rerun. If preparation has already revealed insufficient data, rerun with --refresh --start --loop to regenerate the snapshot; existing completed work is retained, not deleted. Changed active training projects require a new work_dir. Data/labels and model artifacts stay outside Git. Default corpus is shared by Acoustic and Variance; set pipeline.shared_corpus=false for separate authorized roles. Target-speaker metadata and clean-vocal flags are supplied by the user; automatic singer identity, separation of mixed music in this integrated path and precise style classification are not guaranteed. A compatible pretrained vocoder is used by default; custom exported vocoder can be supplied via pipeline.vocoder_export. Independent vocoder training remains optional, not automatically executed by run. Native mVocalToolkit must be running and the same filesystem accessible. Backend errors and missing data are reported rather than bypassed.
+Read work/data_readiness.json for missing language/style recordings, seconds and rejected files; work/pipeline_report.json for preparation, training and export outcomes. When data is insufficient before training, add recordings to the registered folders and rerun. If preparation has already revealed insufficient data, supplement the source folders and run `review --refresh`, then approve the new review before starting; existing completed work is retained, not deleted. Changed active training projects require a new work_dir. Data/labels and model artifacts stay outside Git. Default corpus is shared by Acoustic and Variance; set pipeline.shared_corpus=false for separate authorized roles. Target-speaker metadata and clean-vocal flags are supplied by the user; automatic singer identity, separation of mixed music in this integrated path and precise style classification are not guaranteed. A compatible pretrained vocoder is used by default; custom exported vocoder can be supplied via pipeline.vocoder_export. Independent vocoder training remains optional, not automatically executed by run. Native mVocalToolkit must be running and the same filesystem accessible. Backend errors and missing data are reported rather than bypassed.
 
 ### Source example
 ```json
