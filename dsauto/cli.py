@@ -4,12 +4,13 @@ from .core import load_config,current_plan
 
 def main():
     p = argparse.ArgumentParser(prog="dsauto")
-    p.add_argument("command",choices=["plan","discover","acquire","select","workflow","status","gaps","rediscover","vocoder"])
+    p.add_argument("command",choices=["plan","discover","acquire","select","workflow","status","gaps","rediscover","vocoder","strategy","tune","decide"])
     p.add_argument("config")
     p.add_argument("--role",choices=["joint","acoustic","variance"],default="joint")
     p.add_argument("--refresh",action="store_true")
     p.add_argument("--start",action="store_true")
     p.add_argument("--resume",action="store_true")
+    p.add_argument("--run-id",help="Existing toolkit training run ID for decide")
     args = p.parse_args()
     cfg = load_config(args.config)
     if args.command=="plan":
@@ -36,6 +37,23 @@ def main():
     elif args.command=="vocoder":
         from .feedback import vocoder
         result = vocoder(cfg,args.start)
+    elif args.command=="strategy":
+        from .strategy import strategy
+        result = strategy(cfg,args.role)
+    elif args.command=="tune":
+        from .experiments import tune
+        result = tune(cfg,args.start)
+    elif args.command=="decide":
+        from .experiments import decide
+        from .mvt import Toolkit
+        from .core import work, write
+        from urllib.parse import quote
+        if not args.run_id:
+            p.error("decide requires --run-id")
+        client = Toolkit(cfg)
+        run = client.get("/training/runs/"+quote(args.run_id,safe=""))
+        result = decide(cfg,args.role,run)
+        write(work(cfg)/"decision.json",result)
     else:
         from .mvt import status
         result = status(cfg,args.role,args.resume)
