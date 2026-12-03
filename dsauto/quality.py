@@ -173,14 +173,28 @@ def assess(cfg,records):
     def phase(name,enabled,factory,params=None):
         if not enabled:
             status[name]="disabled";return
-        engine=None;init_error=None;ok=0
+        engine=None;init_error=None;ok=0;attempted=0
         for r in rows:
             extra=params(r) if params else ()
             if extra is None: continue
-            key=digest({"version":1,"phase":name,"settings":settings,"audio":r["id"],"params":extra})
+            attempted+=1
+            # A threshold or lyrics option does not change an already measured
+            # signal, MOS or embedding. Key only the settings used by this phase.
+            computation={
+                "native":{},
+                "singmos":{"model":settings.get("singmos_model","singmos_pro"),"device":settings.get("device","auto")},
+                "speaker":{"model":"microsoft/wavlm-base-plus-sv","device":settings.get("device","auto")},
+                "dnsmos":{},
+                "lyrics":{"model":settings.get("asr_model","openai/whisper-small"),"device":settings.get("device","auto")}
+            }[name]
+            key=digest({"version":2,"phase":name,"settings":computation,"audio":r["id"],"params":extra})
             path=root/(key+".json")
+            legacy=root/(digest({"version":1,"phase":name,"settings":settings,"audio":r["id"],"params":extra})+".json")
             try:
                 if path.exists(): values=read(path)
+                elif legacy.exists():
+                    values=read(legacy)
+                    write(path,values)
                 else:
                     if init_error: raise RuntimeError(init_error)
                     if engine is None:
@@ -192,7 +206,7 @@ def assess(cfg,records):
                 r["quality"].update(values);ok+=1
             except Exception as exc:
                 failures.append({"id":r["id"],"path":r["path"],"stage":name,"error":str(exc)})
-        status[name]={"scored":ok,"total":len(rows),"initialization_error":init_error}
+        status[name]={"scored":ok,"total":attempted,"initialization_error":init_error}
         del engine
         if name!="native": clear()
     phase("native",True,lambda:native_signal)
