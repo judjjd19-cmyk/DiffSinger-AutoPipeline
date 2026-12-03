@@ -60,7 +60,20 @@ def job(client,path,endpoint,body,retry_item_errors=False):
         terminal=old.get("terminal",{})
         items=(terminal.get("result") or {}).get("items",[]) if retry_item_errors else []
         item_failed=bool(items) and all(not item.get("ok",False) for item in items)
-        if old.get("rejected") or terminal.get("status") in ("failed","cancelled") or item_failed:
+        output_missing=False
+        if terminal.get("status")=="done":
+            data=terminal.get("result") or {}
+            if endpoint=="/training/dataset/prepare" and data.get("count"):
+                output_missing=any(not Path(p).is_file() for p in data.get("files",[]))
+                output_missing=output_missing or not Path(body["out_dir"]).joinpath("transcriptions.csv").is_file()
+            elif endpoint=="/training/dataset/build":
+                output_missing=not Path(body["out_dir"]).joinpath("dataset.json").is_file()
+            elif endpoint=="/separate" and retry_item_errors:
+                # If the derivative needs recovery and no saved stem remains,
+                # the successful server job no longer has a usable result.
+                files=[p for i in items if i.get("ok") for p in i.get("files",{}).values()]
+                output_missing=bool(files) and not any(Path(p).is_file() for p in files)
+        if old.get("rejected") or terminal.get("status") in ("failed","cancelled") or item_failed or output_missing:
             # A failed/cancelled or definitively rejected job is not active.
             # A later explicit resume retries that operation only, retaining history.
             stamp=str(time.time_ns())
