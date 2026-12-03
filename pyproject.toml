@@ -18,6 +18,8 @@ labels = ["pyworld>=0.3.5", "praat-parselmouth>=0.4.3", "PyYAML>=6", "scipy>=1.1
 
 audio-sr = ["universr @ git+https://github.com/woongzip1/UniverSR.git@d8636623fe0c0704296239c1d3d3c5b911ecb2e0"]
 
+restoration = ["noisereduce>=3,<4"]
+
 [project.scripts]
 dsauto = "dsauto.cli:main"
 
