@@ -11,7 +11,10 @@ def allocate(records,groups,exclusions,role,settings):
     # Signal filters reject clear unusable recordings only. No invented MOS.
     pool = [r for r in records if required <= set(r["roles"]) and r["seconds"]>0
             and r["rms"]>float(settings.get("min_rms",0.0001))
-            and r["near_clip_fraction"]<=float(settings.get("max_clip_fraction",0.03))]
+            and r["near_clip_fraction"]<=float(settings.get("max_clip_fraction",0.03))
+            and (not settings.get("require_clean_vocal",False) or r.get("clean_vocal"))
+            and (not settings.get("target_speaker") or r.get("speaker")==settings["target_speaker"])
+            and (not settings.get("pcm_only",False) or Path(r["path"]).suffix.lower() in (".wav",".flac"))]
     if role == "vocoder":
         pool = [r for r in pool if r["clean_vocal"] and Path(r["path"]).suffix.lower() in (".wav",".flac")]
     available, feature_targets = inventory(pool,settings.get('target_phones'))
@@ -132,7 +135,7 @@ def stage(cfg,role,picked,records):
             with (entry["folder"]/"transcriptions.csv").open("w",encoding="utf-8",newline="") as f:
                 w = csv.DictWriter(f,fieldnames=fields)
                 w.writeheader();w.writerows(rows)
-        source = {"folder":str(entry["folder"]),"speaker":entry["speaker"],"language":entry["language"],"role":"main"}
+        source = {"folder":str(entry["folder"]),"speaker":entry["speaker"],"language":entry["language"],"role":"main","license":entry["license"]}
         if role == "vocoder":
             source = {"folder":source["folder"],"speaker":source["speaker"],"license":entry["license"]}
         sources.append(source)
@@ -145,6 +148,7 @@ def select(cfg):
     records = enrich(records)
     from .technique import fit_and_score
     records,technique_report=fit_and_score(cfg,plan,records)
+    write(work(cfg)/"selection_evidence.json",{"records":records,"errors":errors})
     report = {"plan_key":plan["key"],"analysis_errors":errors,"technique":technique_report,"roles":{},"workflow_sources":{}}
     for role in ("joint","acoustic","variance","vocoder"):
         picked,coverage = allocate(records,plan["groups"],plan["exclusions"],role,cfg.get("selection",{}))
