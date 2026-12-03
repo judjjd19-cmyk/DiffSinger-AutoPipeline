@@ -95,9 +95,13 @@ def requested_roles(cfg):
         raise ValueError("Choose acoustic, variance and/or vocoder dataset roles")
     return tuple(dict.fromkeys(roles))
 
-def waveform_dataset(sources,folder):
+def waveform_dataset(sources,folder,settings=None,restore_ids=()):
     """Preserve original recordings, without selecting a vocoder or its sample format."""
     from .quality import native_signal
+    from .audio_sr import options, Restorer
+    opt=options(settings or {})
+    restore_ids=set(restore_ids)
+    restorer=None
     rows=[]
     folder.mkdir(parents=True,exist_ok=True)
     for src in sources:
@@ -105,21 +109,45 @@ def waveform_dataset(sources,folder):
             if p.suffix.lower() not in (".wav",".flac") or not p.is_file():
                 continue
             h=file_hash(p)
-            dest=folder/"wavs"/(h+p.suffix.lower())
-            dest.parent.mkdir(exist_ok=True)
-            if not dest.exists():
-                try: dest.hardlink_to(p)
-                except OSError: shutil.copy2(p,dest)
-            rows.append({"file":str(dest.relative_to(folder)),"sha256":h,"speaker":src["speaker"],
-                         "license":src.get("license",""),**native_signal(dest)})
-    unique={r["sha256"]:r for r in rows}
+            restoration=None
+            original=None
+            if h in restore_ids:
+                if not opt["enabled"]:
+                    raise ValueError("Approved restoration requires audio_sr.enabled")
+                original=folder/"originals"/(h+p.suffix.lower())
+                original.parent.mkdir(exist_ok=True)
+                if not original.exists():
+                    shutil.copy2(p,original)
+                dest=folder/"wavs"/(h+".wav")
+                metadata=folder/"restoration"/(h+".json")
+                if metadata.is_file() and dest.is_file():
+                    saved=read(metadata)
+                    if saved.get("original_sha256")==h and saved.get("sha256")==file_hash(dest):
+                        restoration=saved
+                if restoration is None:
+                    if restorer is None: restorer=Restorer(opt)
+                    restoration=restorer.restore(original,dest)
+                    write(metadata,restoration)
+            else:
+                dest=folder/"wavs"/(h+p.suffix.lower())
+                dest.parent.mkdir(exist_ok=True)
+                if not dest.exists():
+                    try: dest.hardlink_to(p)
+                    except OSError: shutil.copy2(p,dest)
+            row={"file":str(dest.relative_to(folder)),"sha256":file_hash(dest),"original_sha256":h,
+                 "speaker":src["speaker"],"license":src.get("license",""),**native_signal(dest)}
+            if restoration is not None:
+                row.update(original_file=str(original.relative_to(folder)),restoration=restoration)
+            rows.append(row)
+    unique={r["original_sha256"]:r for r in rows}
     rows=list(unique.values())
     ordered=sorted(unique,key=lambda h:hashlib.sha256(h.encode()).hexdigest())
     held=set(ordered[:min(3,max(1,len(ordered)//5),len(ordered)-1)]) if len(ordered)>1 else set()
     for row in rows:
-        row["split"]="validation" if row["sha256"] in held else "train"
+        row["split"]="validation" if row["original_sha256"] in held else "train"
     report={"kind":"waveform_corpus","files":len(rows),"seconds":sum(r["seconds"] for r in rows),
-            "recordings":rows,"notes":"Native waveform and sample rates preserved; no vocoder chosen, no mel model configuration, no phoneme labels."}
+            "recordings":rows,"restored_files":sum("restoration" in r for r in rows),
+            "notes":"Original rates preserved except explicitly approved restored derivatives; generated high frequencies are not native recorded content. Original and restored copies share one split and are counted once. No vocoder model selected."}
     write(folder/"dataset.json",report)
     return report
 
@@ -219,8 +247,13 @@ def advance(cfg,start=False,refresh=False):
             write(signature_path,{"signature":state["source_signatures"][role]})
         if role=="vocoder":
             out=job_root/"datasets"/role
-            data=read(out/"dataset.json") if (out/"dataset.json").exists() else waveform_dataset(sources,out)
-            prepared[role]={"files":data["files"],"seconds":data["seconds"],"folder":str(out)}
+            from .model_policy import settings_for
+            ids=[p["id"] for p in selection["roles"]["vocoder"]["selected"] if p.get("audio_sr")]
+            try:
+                data=read(out/"dataset.json") if (out/"dataset.json").exists() else waveform_dataset(sources,out,settings_for(c,role),ids)
+            except (ValueError,RuntimeError,OSError,ImportError) as exc:
+                return done("blocked_audio_sr",role=role,reason=str(exc))
+            prepared[role]={"files":data["files"],"seconds":data["seconds"],"folder":str(out),"restored_files":data.get("restored_files",0)}
             continue
         ready_sources=[]
         for index,src in enumerate(sources):
