@@ -48,6 +48,13 @@ def upstream(cfg):
 def numeric(s):
     return [float(x) for x in str(s).split()]
 
+def same_durations(a,b):
+    # CSV serialization can change "0.1" to "0.100" without changing timing.
+    try:
+        return numeric(a)==numeric(b)
+    except (TypeError,ValueError):
+        return False
+
 def valid_curve(row,key):
     try:
         values=numeric(row[key]);dt=float(row[key+"_timestep"])
@@ -166,7 +173,7 @@ def prepare_labels(cfg,role,native,sources,report_path,data=None):
             try:
                 entries=read(path)
                 row=entries[0]
-                changed_duration=bool(task["csv"].get("ph_dur") and row.get("ph_dur")!=task["csv"]["ph_dur"])
+                changed_duration=bool(task["csv"].get("ph_dur") and not same_durations(row.get("ph_dur"),task["csv"]["ph_dur"]))
                 needed=needed or changed_duration or any(not valid_curve(row,x) for x in fields if x in CURVES)
             except (OSError,ValueError,TypeError,IndexError,KeyError):
                 pass
