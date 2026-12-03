@@ -1,5 +1,6 @@
 """Journaled native data preparation jobs, including inference-only audio operations."""
 import time
+from pathlib import Path
 from urllib.parse import quote
 import requests
 from .core import read, write
@@ -25,7 +26,17 @@ def job(client,path,endpoint,body):
         if old.get("rejected") or old.get("terminal",{}).get("status") in ("failed","cancelled"):
             # A failed/cancelled or definitively rejected job is not active.
             # A later explicit resume retries that operation only, retaining history.
-            history=path.with_name(path.stem+"-attempt-"+str(time.time_ns())+".json")
+            stamp=str(time.time_ns())
+            history=path.with_name(path.stem+"-attempt-"+stamp+".json")
+            if endpoint=="/training/dataset/prepare" and not old.get("rejected"):
+                # Upstream preparation requires an empty output directory.
+                # Preserve partial outputs, then restore completed recordings from
+                # the upstream per-recording cache into the original output path.
+                out=Path(body["out_dir"]).resolve()
+                if out.parent!=path.parent.resolve():
+                    raise ValueError("Preparation retry output is outside its job directory")
+                if out.exists():
+                    out.rename(out.with_name(out.name+"-attempt-"+stamp))
             path.replace(history)
     if path.exists():
         state=read(path)
