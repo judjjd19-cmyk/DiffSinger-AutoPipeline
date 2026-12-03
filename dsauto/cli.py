@@ -13,11 +13,18 @@ def run_project(cfg,start=False,loop=False,refresh=False):
         except Exception as exc:
             root=work(cfg)
             state=root/"data_pipeline_state.json"
-            started=state.exists() and read(state).get("started",False)
+            active_state=read(state) if state.exists() else {}
+            started=active_state.get("started",False)
             # Preserve approval and jobs. An exception is not proof that an
             # upstream job stopped. Save its real traceback for explicit resume.
-            result={"status":"interrupted_data_pipeline","error_type":type(exc).__name__,
-                    "reason":str(exc),"traceback":traceback.format_exc(),"started":started}
+            previous_path=root/"data_pipeline_report.json"
+            previous=read(previous_path) if previous_path.exists() else {}
+            if started and previous.get("snapshot")==active_state.get("snapshot"):
+                result={k:v for k,v in previous.items() if k not in ("job","role","source","stage")}
+            else:
+                result={}
+            result.update(status="interrupted_data_pipeline",error_type=type(exc).__name__,
+                          reason=str(exc),traceback=traceback.format_exc(),started=started)
             write(root/"data_pipeline_report.json",result)
             return result
     result=step(start,refresh)
@@ -29,6 +36,7 @@ def run_project(cfg,start=False,loop=False,refresh=False):
 
 def interactive(base):
     from .conversation import chat, effective_config, approve
+    from requests import RequestException
     print("Discuss the voice and dataset goal. /review = analyze data, /approve REVIEW_ID = approve and run, /resume = resume the approved run, /quit = exit.")
     while True:
         try:
@@ -58,7 +66,7 @@ def interactive(base):
                 print("AI:",result["reply"])
                 if result["status"]=="draft_revised":
                     print(json.dumps(result["draft"],ensure_ascii=False,indent=2))
-        except (ValueError,FileNotFoundError) as exc:
+        except (ValueError,OSError,RuntimeError,ImportError,RequestException) as exc:
             print("Cannot continue:",str(exc))
 
 
