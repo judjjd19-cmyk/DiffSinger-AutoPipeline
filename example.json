@@ -30,7 +30,7 @@
       "label_model": "auto",
       "label_mode": "missing",
       "segment": true,
-      "max_length": 20,
+      "max_length": 15,
       "f0_method": "auto",
       "cache": "use"
     },
@@ -56,5 +56,15 @@
     "min_recordings_per_language": 4,
     "validation_originals": 3
   },
-  "target_speaker": ""
+  "target_speaker": "",
+  "quality": {
+    "singmos": true,
+    "singmos_model": "singmos_pro",
+    "require_singmos": true,
+    "speaker": true,
+    "require_speaker": true,
+    "dnsmos": false,
+    "min_source_sample_rate": 32000,
+    "device": "auto"
+  }
 }
