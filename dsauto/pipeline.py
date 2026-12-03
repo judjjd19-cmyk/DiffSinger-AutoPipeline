@@ -261,6 +261,12 @@ def advance(cfg,start=False,refresh=False):
             continue
         ready_sources=[]
         for index,src in enumerate(sources):
+            from .lyrics_alignment import align_source
+            src,alignment=align_source(c,client,src,role_root/("lyrics-"+str(index)))
+            if alignment is not None:
+                if alignment["status"] in JOB_ACTIVE:
+                    return done("preparing",role=role,source=index,stage="lyrics_alignment",job=alignment)
+                return done("blocked_lyrics_alignment",role=role,source=index,job=alignment)
             out=role_root/("prepared-"+str(index))
             journal=role_root/("prepare-"+str(index)+".json")
             request_path=role_root/("prepare-"+str(index)+"-resolved.json")
