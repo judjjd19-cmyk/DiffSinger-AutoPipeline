@@ -1,5 +1,6 @@
 """User-approved corpus -> native labeling -> independent dataset delivery. No model training."""
 import copy
+import csv
 import hashlib
 import re
 import shutil
@@ -56,8 +57,14 @@ def freeze_split(result,validation_originals=3,original_ids=None):
     for ds in config["datasets"]:
         folder=Path(ds["raw_data_dir"])/"wavs"
         groups=defaultdict(list)
+        table=folder.parent/"transcriptions.csv"
+        if table.is_file():
+            with table.open(encoding="utf-8-sig",newline="") as stream:
+                accepted={row["name"] for row in csv.DictReader(stream)}
+        else:
+            accepted=None
         for p in sorted(folder.iterdir()):
-            if p.is_file() and p.suffix.lower() in (".wav",".flac"):
+            if p.is_file() and p.suffix.lower() in (".wav",".flac") and (accepted is None or p.stem in accepted):
                 staged_id=original_id(p.stem)
                 groups[original_ids.get(staged_id,staged_id)].append(p.stem)
         if len(groups)<2:
@@ -199,7 +206,7 @@ def advance(cfg,start=False,refresh=False):
             (root/"approval.json").unlink(missing_ok=True)
             (root/"review.json").unlink(missing_ok=True)
             write(state_path,{"identity":identity,"started":False})
-            plan(c,False)
+            plan(c,refresh)
             selection=select(c)
             evidence=read(root/"selection_evidence.json")
             if not evidence["records"] and evidence.get("errors"):
@@ -271,7 +278,7 @@ def advance(cfg,start=False,refresh=False):
             if alignment is not None:
                 if alignment["status"] in JOB_ACTIVE:
                     return done("preparing",role=role,source=index,stage="lyrics_alignment",job=alignment)
-                return done("blocked_lyrics_alignment",role=role,source=index,job=alignment)
+                return done("uncertain_native_job" if alignment["status"] in ("uncertain","paused") else "blocked_lyrics_alignment",role=role,source=index,job=alignment)
             out=role_root/("prepared-"+str(index))
             journal=role_root/("prepare-"+str(index)+".json")
             request_path=role_root/("prepare-"+str(index)+"-resolved.json")
@@ -300,7 +307,7 @@ def advance(cfg,start=False,refresh=False):
             if response["status"] in JOB_ACTIVE:
                 return done("preparing",role=role,source=index,job=response)
             if response["status"]!="done":
-                return done("blocked_preparation",role=role,source=index,job=response)
+                return done("uncertain_native_job" if response["status"] in ("uncertain","paused") else "blocked_preparation",role=role,source=index,job=response)
             res=response.get("result",{})
             if not res.get("count"):
                 return done("blocked_empty_preparation",role=role,source=index,job=response)
@@ -314,7 +321,7 @@ def advance(cfg,start=False,refresh=False):
         if response["status"] in JOB_ACTIVE:
             return done("building",role=role,job=response)
         if response["status"]!="done":
-            return done("blocked_build",role=role,job=response)
+            return done("uncertain_native_job" if response["status"] in ("uncertain","paused") else "blocked_build",role=role,job=response)
         data=response["result"]
         readiness=prepared_readiness(c,data)
         # Recheck duration retained by native preparation and builder; excluded material cannot count.
