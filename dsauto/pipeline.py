@@ -38,7 +38,7 @@ def source_signature(sources):
     for s in sources:
         folder=Path(s["folder"])
         for p in sorted(folder.rglob("*")):
-            if p.is_file() and p.suffix.lower() in (".wav",".flac",".txt",".lab",".csv",".ds",".textgrid"):
+            if p.is_file() and p.suffix.lower() in (".wav",".flac",".txt",".lab",".csv",".ds",".textgrid",".json"):
                 items.append([str(p),file_hash(p)])
     return digest({"sources":sources,"files":items})
 
