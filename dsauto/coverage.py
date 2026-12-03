@@ -60,7 +60,8 @@ def score_features(rec,phones):
     if seconds>0 and phones:
         rate=sum(n for p,n in phones.items() if p not in ("SP","AP","sil","pau"))/seconds
         out[prefix+"phone_rate:"+str(int(rate//2)*2)]=1.0
-    for row in score_rows(rec.get("label_source") or rec["path"]):
+    source=rec.get("label_source",rec.get("path"))
+    for row in (score_rows(source) if source else []):
         notes=str(row.get("note_seq","")).split()
         dur=str(row.get("note_dur","")).split()
         if not notes or len(notes)!=len(dur):
@@ -77,7 +78,8 @@ def score_features(rec,phones):
 
 def features(rec):
     prefix=rec["language"]+":"
-    phones=phones_for(rec.get("label_source") or rec["path"]) if rec.get("path") else {}
+    source=rec.get("label_source",rec.get("path"))
+    phones=phones_for(source) if source else {}
     out={prefix+"phone:"+p:float(n) for p,n in phones.items() if p not in ("sil","pau","<PAD>")}
     # Percentile range is NOT measured occupancy of every note within it.
     for key in ("pitch_hz_p10","pitch_hz_p90"):
