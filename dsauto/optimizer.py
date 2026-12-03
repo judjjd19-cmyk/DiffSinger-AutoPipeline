@@ -211,6 +211,10 @@ def optimize(cfg,start=False):
     if not start:
         result={"status":"planned","identity":identity,"points":points,"variants":variants,"variance_holdout":case}
         write(report_path,result);return result
+    active_path=root/("optimization-active-"+spec["kind"]+".json")
+    if active_path.exists() and read(active_path)["identity"]!=identity:
+        raise ValueError("Corpus, native overlay or optimization settings changed; use a new work directory instead of silently mixing runs")
+    if not active_path.exists(): write(active_path,{"identity":identity})
     if client.get("/training/features").get("recoverable_run_registration") is not True:
         raise RuntimeError("Strict recoverable registration required")
     rows=[]
