@@ -23,7 +23,7 @@ def discover(cfg, plan):
     client = Toolkit(cfg)
     found = {}
     for lang in cfg["languages"]:
-        for d in client.get("/datasets?"+urlencode({"language":lang}))["datasets"]:
+        for d in client.get("/datasets?"+urlencode({"language":lang})):
             found[d["id"]] = d
     candidates = []
     for d in found.values():
@@ -58,16 +58,33 @@ def acquire(cfg):
         uri = "/datasets/"+quote(ident,safe="")
         license_data = client.get(uri+"/license")
         # Get current training/commercial flags from catalog, not LLM text.
-        catalog = client.get("/datasets")["datasets"]
+        catalog = client.get("/datasets")
         item = next((x for x in catalog if x["id"] == ident),None)
         lic = (item or {}).get("license") or {}
         if lic.get("training") is not True or (cfg.get("commercial") and lic.get("commercial") is not True):
             raise ValueError("Catalog does not permit requested use: "+ident)
         key = digest({"id":ident,"license":license_data,"evidence":approval["license_evidence"]})
+        if item.get("installed"):
+            state[key] = {"id":ident,"license":license_data,"path":item.get("path"),"status":"already_installed"}
+            write(state_path,state)
+            continue
         if key in state:
-            if state[key].get("job_id"):
-                state[key]["job"] = client.get("/jobs/"+quote(state[key]["job_id"],safe=""))
+            old=state[key]
+            if old.get("job_id"):
+                current=client.get("/jobs/"+quote(old["job_id"],safe=""))
+                old["job"]=current
+                old["status"]=current["status"]
+                if current["status"]=="done":
+                    old["path"]=(current.get("result") or {}).get("path")
                 write(state_path,state)
+                if current["status"] not in ("failed","cancelled"):
+                    continue
+            elif old.get("status")!="rejected":
+                # Unknown submission outcome: never download twice.
+                continue
+        if item.get("manual_download"): 
+            state[key]={"id":ident,"license":license_data,"status":"manual_download","url":item["manual_download"]}
+            write(state_path,state)
             continue
         if item.get("installed"):
             state[key] = {"id":ident,"license":license_data,"path":item.get("path"),"status":"already_installed"}
@@ -75,7 +92,14 @@ def acquire(cfg):
             continue
         state[key] = {"id":ident,"license":license_data,"status":"submission_pending"}
         write(state_path,state)
-        job = client.post(uri+"/download",{"accept_license":True})
+        try:
+            job = client.post(uri+"/download",{"accept_license":True})
+        except requests.HTTPError as exc:
+            if exc.response is not None and exc.response.status_code in (400,401,403,404,409,422):
+                state[key].update(status="rejected",error=exc.response.text)
+                write(state_path,state)
+                continue
+            raise
         state[key].update({"job_id":job.get("id") or job.get("job_id"),"job":job,"status":"submitted"})
         write(state_path,state)
     return state
