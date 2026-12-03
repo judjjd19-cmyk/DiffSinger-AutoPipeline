@@ -24,7 +24,7 @@ def candidates(spec,learning_rate,factors):
         if not math.isfinite(f) or not 0.1<=f<=10:
             raise ValueError("Learning rate multiplier out of range")
         item=copy.deepcopy(spec)
-        item["config"].setdefault("overrides",{})["lr"]=learning_rate*f
+        item["config"].setdefault("overrides",{}).setdefault("optimizer_args",{})["lr"]=learning_rate*f
         out.append(item)
     return out
 
