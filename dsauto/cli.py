@@ -4,12 +4,13 @@ from .core import load_config,current_plan
 
 def main():
     p = argparse.ArgumentParser(prog="dsauto")
-    p.add_argument("command",choices=["plan","discover","acquire","select","workflow","status","gaps","rediscover","vocoder","strategy","tune","decide"])
+    p.add_argument("command",choices=["plan","discover","acquire","select","workflow","status","gaps","rediscover","vocoder","strategy","tune","decide","optimize"])
     p.add_argument("config")
     p.add_argument("--role",choices=["joint","acoustic","variance"],default="joint")
     p.add_argument("--refresh",action="store_true")
     p.add_argument("--start",action="store_true")
     p.add_argument("--resume",action="store_true")
+    p.add_argument("--loop",action="store_true",help="Poll and advance optimize in the current process")
     p.add_argument("--run-id",help="Existing toolkit training run ID for decide")
     args = p.parse_args()
     cfg = load_config(args.config)
@@ -43,6 +44,15 @@ def main():
     elif args.command=="tune":
         from .experiments import tune
         result = tune(cfg,args.start)
+    elif args.command=="optimize":
+        from .optimizer import optimize
+        import time
+        result = optimize(cfg,args.start)
+        active = {"training_trial","resuming_trial","evaluating_trial","training_final","resuming_final","retrying_final","exporting"}
+        while args.start and args.loop and result.get("status") in active:
+            print(json.dumps({"status":result["status"],"identity":result["identity"]}),flush=True)
+            time.sleep(max(5,min(120,int(cfg.get("optimization",{}).get("poll_seconds",30)))))
+            result = optimize(cfg,True)
     elif args.command=="decide":
         from .experiments import act
         from .mvt import Toolkit
