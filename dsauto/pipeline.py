@@ -105,7 +105,8 @@ def prepare_body(cfg,src,out,role="joint"):
         p["refine"]={"model":"mrefiner-ru-v0.1.0","mode":"safe"}
     return {**p,"folder":src["folder"],"out_dir":str(out),"language":src["language"],
             "extra_languages":src.get("extra_languages",p.get("extra_languages",[])),
-            "phonemizer_profiles":phonemizer_profiles(cfg),
+            "phonemizer_profiles":{lang:profile for lang,profile in phonemizer_profiles(cfg).items()
+                                   if lang in {src["language"],*src.get("extra_languages",p.get("extra_languages",[]))}},
             "label_mode":p.get("label_mode","missing"),"label_model":p.get("label_model","auto"),
             "segment":p.get("segment",True),"max_length":p.get("max_length",15),"estimate_notes":role!="acoustic","write_ds":True,
             "f0_method":p.get("f0_method","auto"),"cache":"use"}
@@ -189,12 +190,23 @@ def advance(cfg,start=False,refresh=False):
     from .labels import label_plan
     label_plan(c,roles)
     # Distinct data-only state; old model-training journals remain untouched.
-    identity=digest({"goal":c["goal"],"languages":c["languages"],"sources":c["sources"],
+    identity_fields={"goal":c["goal"],"languages":c["languages"],"sources":c["sources"],
                      "budget_hours":c["budget_hours"],"selection":c["selection"],
                      "audio":c.get("audio",{}),"quality":c.get("quality",{}),"restoration":c.get("restoration",{}),"llm":c.get("llm",{}),"technique":c.get("technique",{}),
                      "workflow":c.get("workflow",{}),"readiness":c.get("readiness",{}),
-                     "roles":roles,"pipeline":c.get("pipeline",{}),"commercial":c.get("commercial",False),"mvt":c.get("mvt",{})})
+                     "roles":roles,"pipeline":c.get("pipeline",{})}
+    legacy_identity=digest(identity_fields)
+    identity=digest({**identity_fields,"commercial":c.get("commercial",False),"mvt":c.get("mvt",{})})
     state=read(state_path) if state_path.exists() else None
+    if state and state.get("started") and state.get("identity")==legacy_identity and identity!=legacy_identity:
+        # Keep already-approved work from previous versions only if its original
+        # full review configuration is unchanged. Do not change the snapshot path.
+        review_path=root/"review.json"
+        if review_path.is_file():
+            review=read(review_path)
+            if review.get("id")==state.get("approval_id") and review.get("config_key")==digest(c):
+                state["identity"]=identity
+                write(state_path,state)
     prior=read(root/"data_pipeline_report.json") if (root/"data_pipeline_report.json").exists() else {}
     if not start and state and state.get("started") and prior.get("status") in ("completed","needs_data_after_preparation","blocked_split","blocked_label_extraction","blocked_audio_sr","blocked_lyrics_alignment","blocked_preparation_model","blocked_preparation","blocked_empty_preparation","blocked_build","blocked_changed_sources"):
         state=None
